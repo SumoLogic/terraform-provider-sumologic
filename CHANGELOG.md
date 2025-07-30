@@ -1,5 +1,5 @@
 ## X.Y.Z (Unreleased)
-* return computed `field_names` property for resource `field_extraction_rule`
+* Add new change notes here
 
 BUG FIXES:
 * `sumologic_lookup_table`: renaming a field or changing its `field_type` now forces replacement of the table. Previously it was planned as an in-place update that the API ignores, leaving the table unchanged.
@@ -269,6 +269,7 @@ MAINTENANCE:
 ENHANCEMENTS:
 * **Updated sumologic_monitor resource:** Added support for automated playbooks in monitors
 * **New Data Source:** sumologic_monitor_folder
+* **Updated sumologic_extraction_rule resource:** Add computed `field_names` property
 
 BUG FIXES:
 * Corrected example usage in documentation for sumologic_cse_outlier_rule
