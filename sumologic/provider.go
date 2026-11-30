@@ -90,6 +90,7 @@ func Provider() *schema.Provider {
 			"sumologic_role":                                     resourceSumologicRole(),
 			"sumologic_user":                                     resourceSumologicUser(),
 			"sumologic_service_account":                          resourceSumologicServiceAccount(),
+			"sumologic_service_account_access_key":               resourceSumologicServiceAccountAccessKey(),
 			"sumologic_folder":                                   resourceSumologicFolder(),
 			"sumologic_content":                                  resourceSumologicContent(),
 			"sumologic_scheduled_view":                           resourceSumologicScheduledView(),
