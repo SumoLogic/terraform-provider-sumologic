@@ -1,6 +1,7 @@
 ## X.Y.Z (Unreleased)
 * Add new change notes here
 
+## 3.5.0 (November 30, 2026)
 FEATURES:
 * **New Resource:** `sumologic_service_account` manages service accounts.
 * **New Data Source:** `sumologic_service_account` looks up a service account by `id` or `email`.
@@ -8,6 +9,8 @@ FEATURES:
 
 DOCS:
 * `sumologic_content`: Added an example that manages a dashboard (`DashboardV2SyncDefinition`) with the `content` resource, and a pointer to `sumologic_dashboard` for new dashboards.
+ENHANCEMENTS:
+* Update Go dependencies ([#1000](https://github.com/SumoLogic/terraform-provider-sumologic/pull/1000))
 
 ## 3.4.1 (November 23, 2026)
 BUG FIXES:
