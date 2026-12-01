@@ -70,7 +70,7 @@ jobs:
         ref: ${{ inputs.ref }}
 
     - name: Set up Go
-      uses: actions/setup-go@v6
+      uses: actions/setup-go@v7
       with:
         go-version-file: go.mod
       id: go
@@ -104,7 +104,7 @@ jobs:
           fetch-depth: 0  # so we can diff against the base branch
 
       - name: Set up Go
-        uses: actions/setup-go@v6
+        uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
         id: go

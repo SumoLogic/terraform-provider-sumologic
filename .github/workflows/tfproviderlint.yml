@@ -14,7 +14,7 @@ jobs:
 
     steps:
     - uses: actions/checkout@v7
-    - uses: actions/setup-go@v6
+    - uses: actions/setup-go@v7
       with:
         go-version-file: go.mod
     # The released tfproviderlint embeds golang.org/x/tools v0.30.0, which cannot load packages
