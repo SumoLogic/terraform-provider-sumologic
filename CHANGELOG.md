@@ -1,6 +1,9 @@
 ## X.Y.Z (Unreleased)
 * Add new change notes here
 
+BUG FIXES:
+* `sumologic_lookup_table`: renaming a field or changing its `field_type` now forces replacement of the table. Previously it was planned as an in-place update that the API ignores, leaving the table unchanged.
+
 ## 3.5.0 (November 30, 2026)
 FEATURES:
 * **New Resource:** `sumologic_service_account` manages service accounts.

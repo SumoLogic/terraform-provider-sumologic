@@ -77,13 +77,13 @@ func resourceSumologicLookupTable() *schema.Resource {
 						"field_name": {
 							Type:     schema.TypeString,
 							Required: true,
-							ForceNew: false,
+							ForceNew: true,
 						},
 
 						"field_type": {
 							Type:         schema.TypeString,
 							Required:     true,
-							ForceNew:     false,
+							ForceNew:     true,
 							ValidateFunc: validation.StringInSlice([]string{"boolean", "int", "long", "double", "string"}, false),
 						},
 					},

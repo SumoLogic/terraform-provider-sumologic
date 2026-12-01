@@ -38,7 +38,7 @@ The following arguments are supported:
 - `name` - (Required) The name of the lookup table.
 - `parent_folder_id` - (Required) The parent-folder-path identifier of the lookup table in the Library.
 - `description` - (Required) The description of the lookup table.
-- `fields` - (Required) The list of fields in the lookup table.
+- `fields` - (Required) The list of fields in the lookup table. The Sumo Logic API cannot change columns of an existing table, so adding, removing, renaming or changing the type of a field **forces a new lookup table** (existing rows are lost unless `content` is set to re-populate them).
   - `fieldName` - (Required) The name of the field.
   - `fieldType` - (Required) The data type of the field. Supported types: boolean, int, long, double, string
 - `primaryKeys` - (Required) The names of the fields that make up the primary key for the lookup table. These will be a subset of the fields that the table will contain.

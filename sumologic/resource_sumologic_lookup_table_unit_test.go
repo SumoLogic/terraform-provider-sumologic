@@ -271,3 +271,107 @@ func TestLookupTableCustomizeDiff(t *testing.T) {
 		})
 	}
 }
+
+// The PUT /v1/lookupTables/{id} API only accepts ttl, description and
+// sizeLimitAction, so any change to a column must replace the table. A
+// list-level ForceNew only covers the list length, so renaming or retyping an
+// existing column has to be forced on the nested attributes.
+func TestLookupTableFieldChangeRequiresReplacement(t *testing.T) {
+	prior := &terraform.InstanceState{
+		ID: "0000000001C41EE4",
+		Attributes: map[string]string{
+			"id":                  "0000000001C41EE4",
+			"name":                "t",
+			"description":         "d",
+			"ttl":                 "0",
+			"size_limit_action":   "StopIncomingMessages",
+			"fields.#":            "1",
+			"fields.0.field_name": "old_name",
+			"fields.0.field_type": "string",
+		},
+	}
+
+	tests := []struct {
+		name            string
+		fieldName       string
+		fieldType       string
+		ttl             int
+		wantRequiresNew bool
+	}{
+		{name: "column rename", fieldName: "new_name", fieldType: "string", wantRequiresNew: true},
+		{name: "column type change", fieldName: "old_name", fieldType: "long", wantRequiresNew: true},
+		{name: "ttl only change updates in place", fieldName: "old_name", fieldType: "string", ttl: 60},
+	}
+
+	resource := resourceSumologicLookupTable()
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			config := terraform.NewResourceConfigRaw(map[string]interface{}{
+				"name":        "t",
+				"description": "d",
+				"ttl":         tt.ttl,
+				"fields": []interface{}{
+					map[string]interface{}{"field_name": tt.fieldName, "field_type": tt.fieldType},
+				},
+			})
+
+			diff, err := resource.Diff(context.Background(), prior, config, nil)
+			if err != nil {
+				t.Fatalf("Diff() error = %v", err)
+			}
+			if diff == nil {
+				t.Fatal("expected a diff, got none")
+			}
+			if diff.RequiresNew() != tt.wantRequiresNew {
+				t.Errorf("RequiresNew() = %v, want %v", diff.RequiresNew(), tt.wantRequiresNew)
+			}
+		})
+	}
+}
+
+// Mirrors the table from the report: several columns, one renamed in place
+// while the rest are unchanged.
+func TestLookupTableRenameOneOfManyFieldsRequiresReplacement(t *testing.T) {
+	prior := &terraform.InstanceState{
+		ID: "0000000001C41EE4",
+		Attributes: map[string]string{
+			"id":                  "0000000001C41EE4",
+			"name":                "t",
+			"description":         "d",
+			"ttl":                 "0",
+			"size_limit_action":   "StopIncomingMessages",
+			"primary_keys.#":      "1",
+			"primary_keys.0":      "project_id",
+			"fields.#":            "4",
+			"fields.0.field_name": "project_id",
+			"fields.0.field_type": "string",
+			"fields.1.field_name": "name",
+			"fields.1.field_type": "string",
+			"fields.2.field_name": "env",
+			"fields.2.field_type": "string",
+			"fields.3.field_name": "team",
+			"fields.3.field_type": "string",
+		},
+	}
+
+	config := terraform.NewResourceConfigRaw(map[string]interface{}{
+		"name":         "t",
+		"description":  "d",
+		"primary_keys": []interface{}{"project_id"},
+		"fields": []interface{}{
+			map[string]interface{}{"field_name": "project_id", "field_type": "string"},
+			map[string]interface{}{"field_name": "project_name", "field_type": "string"},
+			map[string]interface{}{"field_name": "env", "field_type": "string"},
+			map[string]interface{}{"field_name": "team", "field_type": "string"},
+		},
+	})
+
+	diff, err := resourceSumologicLookupTable().Diff(context.Background(), prior, config, nil)
+	if err != nil {
+		t.Fatalf("Diff() error = %v", err)
+	}
+	if diff == nil || !diff.RequiresNew() {
+		t.Errorf("renaming one of four fields must require replacement, got %v", diff)
+	}
+}
