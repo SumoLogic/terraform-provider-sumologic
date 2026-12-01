@@ -313,3 +313,137 @@ func testAccCheckLookupTableAttributes(name string) resource.TestCheckFunc {
 		return f(s)
 	}
 }
+
+// The lookup table update API only accepts ttl, description and
+// size_limit_action, so changing a column must replace the table instead of
+// being sent as an in-place update that the API ignores.
+func TestAccSumologicLookupTable_replaceOnFieldChange(t *testing.T) {
+	const res = "sumologic_lookup_table.test"
+	testName := "SampleLookupTableFieldChange"
+	var originalID string
+
+	// recordID stores the id of the first table so later steps can assert
+	// that the table was replaced (new id) or updated in place (same id).
+	recordID := func(dst *string) resource.TestCheckFunc {
+		return func(s *terraform.State) error {
+			rs, ok := s.RootModule().Resources[res]
+			if !ok {
+				return fmt.Errorf("%s not found in state", res)
+			}
+			*dst = rs.Primary.ID
+			return nil
+		}
+	}
+	idChanged := func(want bool) resource.TestCheckFunc {
+		return func(s *terraform.State) error {
+			id := s.RootModule().Resources[res].Primary.ID
+			if (id != originalID) != want {
+				return fmt.Errorf("table id %q (original %q): replaced = %v, want %v", id, originalID, id != originalID, want)
+			}
+			return nil
+		}
+	}
+	// remoteFieldNames reads the columns from the API rather than from state,
+	// since the bug was state and remote disagreeing after an "update".
+	remoteFieldNames := func(want ...string) resource.TestCheckFunc {
+		return func(s *terraform.State) error {
+			id := s.RootModule().Resources[res].Primary.ID
+			lt, err := testAccProvider.Meta().(*Client).GetLookupTable(id)
+			if err != nil || lt == nil {
+				return fmt.Errorf("could not read lookup table %s: %v", id, err)
+			}
+			var got []string
+			for _, f := range lt.Fields {
+				got = append(got, f.FieldName)
+			}
+			if strings.Join(got, ",") != strings.Join(want, ",") {
+				return fmt.Errorf("remote fields = %v, want %v", got, want)
+			}
+			return nil
+		}
+	}
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:     func() { testAccPreCheck(t) },
+		Providers:    testAccProviders,
+		CheckDestroy: testAccCheckLookupTableReplacedDestroyed(res),
+		Steps: []resource.TestStep{
+			{
+				Config: testAccSumologicLookupTableFields(testName, "name", "string", 0),
+				Check: resource.ComposeTestCheckFunc(
+					recordID(&originalID),
+					remoteFieldNames("project_id", "name"),
+				),
+			},
+			{
+				// ttl is updatable, so the table must be kept.
+				Config: testAccSumologicLookupTableFields(testName, "name", "string", 60),
+				Check: resource.ComposeTestCheckFunc(
+					idChanged(false),
+					resource.TestCheckResourceAttr(res, "ttl", "60"),
+				),
+			},
+			{
+				// renaming a column cannot be done in place.
+				Config: testAccSumologicLookupTableFields(testName, "project_name", "string", 60),
+				Check: resource.ComposeTestCheckFunc(
+					idChanged(true),
+					resource.TestCheckResourceAttr(res, "fields.1.field_name", "project_name"),
+					remoteFieldNames("project_id", "project_name"),
+					recordID(&originalID),
+				),
+			},
+			{
+				// changing a column type cannot be done in place either.
+				Config: testAccSumologicLookupTableFields(testName, "project_name", "long", 60),
+				Check: resource.ComposeTestCheckFunc(
+					idChanged(true),
+					resource.TestCheckResourceAttr(res, "fields.1.field_type", "long"),
+				),
+			},
+			{
+				// no diff once the replacement has been applied.
+				Config:   testAccSumologicLookupTableFields(testName, "project_name", "long", 60),
+				PlanOnly: true,
+			},
+		},
+	})
+}
+
+func testAccCheckLookupTableReplacedDestroyed(name string) resource.TestCheckFunc {
+	return func(s *terraform.State) error {
+		client := testAccProvider.Meta().(*Client)
+		for _, rs := range s.RootModule().Resources {
+			if rs.Type != "sumologic_lookup_table" {
+				continue
+			}
+			lt, err := client.GetLookupTable(rs.Primary.ID)
+			if err == nil && lt != nil {
+				return fmt.Errorf("lookup table %s still exists", rs.Primary.ID)
+			}
+		}
+		return nil
+	}
+}
+
+func testAccSumologicLookupTableFields(name string, secondFieldName string, secondFieldType string, ttl int) string {
+	return fmt.Sprintf(`
+data "sumologic_personal_folder" "personalFolder" {}
+resource "sumologic_lookup_table" "test" {
+    name = "%s"
+    fields {
+      field_name = "project_id"
+      field_type = "string"
+    }
+    fields {
+      field_name = "%s"
+      field_type = "%s"
+    }
+    ttl = %d
+    primary_keys = ["project_id"]
+    parent_folder_id = "${data.sumologic_personal_folder.personalFolder.id}"
+    size_limit_action = "StopIncomingMessages"
+    description = "field change test"
+}
+`, name, secondFieldName, secondFieldType, ttl)
+}
