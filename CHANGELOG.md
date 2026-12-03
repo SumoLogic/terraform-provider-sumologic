@@ -15,6 +15,9 @@ DOCS:
 ENHANCEMENTS:
 * Update Go dependencies ([#1000](https://github.com/SumoLogic/terraform-provider-sumologic/pull/1000))
 
+FEATURES:
+* **New Resource:** `sumologic_metric_transformation_rule` - Manages Sumo Logic metric transformation rules.
+
 ## 3.4.1 (November 23, 2026)
 BUG FIXES:
 * `sumologic_role_v2`: `selected_views` is now a set instead of a list, so the order the API returns the views in no longer causes a perpetual plan diff. Closes #858.
