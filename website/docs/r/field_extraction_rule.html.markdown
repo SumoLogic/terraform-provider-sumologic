@@ -32,6 +32,7 @@ The following arguments are supported:
 The following attributes are exported:
 
 - `id` - Unique identifier for the field extraction rule.
+- `field_names` - List of field names extracted by the rule's `parse_expression`.
 
 ## Import
 Extraction Rules can be imported using the extraction rule id, e.g.:

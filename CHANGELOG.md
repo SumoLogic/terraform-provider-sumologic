@@ -1,6 +1,9 @@
 ## X.Y.Z (Unreleased)
 * Add new change notes here
 
+ENHANCEMENTS:
+* `sumologic_field_extraction_rule`: Added computed `field_names` attribute listing the fields extracted by `parse_expression`.
+
 BUG FIXES:
 * `sumologic_lookup_table`: renaming a field or changing its `field_type` now forces replacement of the table. Previously it was planned as an in-place update that the API ignores, leaving the table unchanged.
 
