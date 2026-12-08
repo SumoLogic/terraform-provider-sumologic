@@ -2,12 +2,11 @@
 * Add new change notes here
 
 ## 3.5.1 (December 8, 2026)
-ENHANCEMENTS:
-* `sumologic_field_extraction_rule`: Added computed `field_names` attribute listing the fields extracted by `parse_expression`.
-
 BUG FIXES:
 * `sumologic_lookup_table`: renaming a field or changing its `field_type` now forces replacement of the table. Previously it was planned as an in-place update that the API ignores, leaving the table unchanged.
+
 ENHANCEMENTS:
+* `sumologic_field_extraction_rule`: Added computed `field_names` attribute listing the fields extracted by `parse_expression`.
 * Bump actions/setup-go from 6 to 7 ([#1003](https://github.com/SumoLogic/terraform-provider-sumologic/pull/1003))
 * Bump actions/stale from 9 to 11 ([#1005](https://github.com/SumoLogic/terraform-provider-sumologic/pull/1005))
 * Update Go dependencies ([#1000](https://github.com/SumoLogic/terraform-provider-sumologic/pull/1000))
