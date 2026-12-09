@@ -3,6 +3,7 @@
 
 ## 3.5.1 (December 8, 2026)
 BUG FIXES:
+* `sumologic_kinesis_log_source`: the `path` and `authentication` blocks are now read back from Sumo Logic into the state. Previously they were only ever taken from the configuration, so a change made outside Terraform (for example turning S3 replay off) was not detected, and an imported source had neither block. `access_key` and `secret_key` are not read back, and a source without S3 replay does not get new blocks in the state.
 * `sumologic_lookup_table`: renaming a field or changing its `field_type` now forces replacement of the table. Previously it was planned as an in-place update that the API ignores, leaving the table unchanged.
 
 ENHANCEMENTS:
