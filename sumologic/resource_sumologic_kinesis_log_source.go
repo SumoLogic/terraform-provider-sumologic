@@ -89,6 +89,10 @@ func resourceSumologicKinesisLogSource() *schema.Resource {
 				"scan_interval": {
 					Type:     schema.TypeInt,
 					Optional: true,
+					// When it is not set, Sumo Logic fills in its own default, which is read back into the state.
+					DiffSuppressFunc: func(k, old, new string, d *schema.ResourceData) bool {
+						return new == "" || new == "0"
+					},
 				},
 			},
 		},
@@ -158,6 +162,14 @@ func resourceSumologicKinesisLogSourceRead(d *schema.ResourceData, meta interfac
 	d.Set("content_type", source.ContentType)
 	d.Set("message_per_request", source.MessagePerRequest)
 	d.Set("url", source.URL)
+
+	if err := d.Set("path", flattenKinesisLogPath(source.ThirdPartyRef.Resources, len(d.Get("path").([]interface{})) > 0)); err != nil {
+		return fmt.Errorf("error setting path: %s", err)
+	}
+	currentAuth := d.Get("authentication").([]interface{})
+	if err := d.Set("authentication", flattenKinesisLogAuthentication(source.ThirdPartyRef.Resources, currentAuth)); err != nil {
+		return fmt.Errorf("error setting authentication: %s", err)
+	}
 
 	return nil
 }
@@ -251,18 +263,60 @@ func getKinesisLogAuthentication(d *schema.ResourceData) (PollingAuthentication,
 	return authSettings, nil
 }
 
-func getKinesisLogThirdPartyPathAttributes(kinesisLogResource []KinesisLogResource) []map[string]interface{} {
-
-	var s []map[string]interface{}
-
-	for _, t := range kinesisLogResource {
-		mapping := map[string]interface{}{
-			"type":            t.Path.Type,
-			"bucket_name":     t.Path.BucketName,
-			"path_expression": t.Path.PathExpression,
-			"scan_interval":   t.Path.ScanInterval,
-		}
-		s = append(s, mapping)
+// flattenKinesisLogPath converts the path of the source's first third party resource into the shape of the
+// "path" block. A source without S3 replay comes back from the API as "NoPathExpression" (or with no path at
+// all), which is the same as not having the block, so no block is written unless the configuration already has
+// one. Otherwise users who never set "path" would see a permanent diff.
+func flattenKinesisLogPath(resources []KinesisLogResource, configHasBlock bool) []map[string]interface{} {
+	// A source without S3 replay can come back from the API without any third party resource.
+	var path KinesisLogPath
+	if len(resources) > 0 {
+		path = resources[0].Path
 	}
-	return s
+	if (path.Type == "" || path.Type == "NoPathExpression") && !configHasBlock {
+		return nil
+	}
+	if path.Type == "" {
+		// No path means the same as "NoPathExpression", which is what the schema defaults to.
+		path.Type = "NoPathExpression"
+	}
+	return []map[string]interface{}{{
+		"type":            path.Type,
+		"bucket_name":     path.BucketName,
+		"path_expression": path.PathExpression,
+		"scan_interval":   path.ScanInterval,
+	}}
+}
+
+// flattenKinesisLogAuthentication converts the authentication of the source's first third party resource into the
+// shape of the "authentication" block. Credentials (access_key, secret_key) are never written from the API
+// response; they keep the values from the current state, which come from the configuration. As with the path, an
+// unset authentication ("NoAuthentication") produces no block unless the configuration already has one.
+func flattenKinesisLogAuthentication(resources []KinesisLogResource, current []interface{}) []map[string]interface{} {
+	// A source without S3 replay can come back from the API without any third party resource.
+	var auth PollingAuthentication
+	if len(resources) > 0 {
+		auth = resources[0].Authentication
+	}
+	if (auth.Type == "" || auth.Type == "NoAuthentication") && len(current) == 0 {
+		return nil
+	}
+	if auth.Type == "" {
+		// No authentication means the same as "NoAuthentication".
+		auth.Type = "NoAuthentication"
+	}
+	accessKey, secretKey := "", ""
+	if len(current) > 0 {
+		if m, ok := current[0].(map[string]interface{}); ok {
+			accessKey, _ = m["access_key"].(string)
+			secretKey, _ = m["secret_key"].(string)
+		}
+	}
+	return []map[string]interface{}{{
+		"type":       auth.Type,
+		"access_key": accessKey,
+		"secret_key": secretKey,
+		"role_arn":   auth.RoleARN,
+		"region":     auth.Region,
+	}}
 }

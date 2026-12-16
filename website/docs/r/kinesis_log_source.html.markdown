@@ -113,7 +113,9 @@ In addition to the [Common Source Properties](https://registry.terraform.io/prov
      + `type` - (Optional) `KinesisLogPath` or `NoPathExpression`. Defaults to `NoPathExpression`.
      + `bucket_name` - (Optional) The name of the bucket. This is needed if using type `KinesisLogPath`. 
      + `path_expression` - (Optional) The path to the data. This is needed if using type `KinesisLogPath`. For Kinesis log source, it must include `http-endpoint-failed/`, for example `http-endpoint-failed/*`. Do not use the same bucket and prefix for different Kinesis sources.
-     + `scan_interval` - (Optional) Time interval in milliseconds of scans of the S3 path for new data. No default is set in the provider.
+     + `scan_interval` - (Optional) Time interval in milliseconds of scans of the S3 path for new data. No default is set in the provider. When it is not set, Sumo Logic uses its own default (300000) and no change is shown in the plan.
+
+The `authentication` and `path` blocks are read back from Sumo Logic, so a change made outside Terraform (for example turning S3 replay off in the Sumo Logic UI) is shown in the next plan. The `access_key` and `secret_key` of the `authentication` block are never read back from Sumo Logic; they are always the values from your configuration.
 
 ### See also
    * [Common Source Properties](https://registry.terraform.io/providers/SumoLogic/sumologic/latest/docs#common-source-properties)
@@ -131,6 +133,8 @@ Kinesis Log sources can be imported using the collector and source IDs (`collect
 ```hcl
 terraform import sumologic_kinesis_log_source.test 123/456
 ```
+
+After the import, the `authentication` and `path` blocks of the source are in the state. If your configuration has no such blocks and the source has S3 replay configured, the plan shows them as a change to remove.
 
 Kinesis Log sources can be imported using the collector name and source name (`collectorName/sourceName`), e.g.:
 
