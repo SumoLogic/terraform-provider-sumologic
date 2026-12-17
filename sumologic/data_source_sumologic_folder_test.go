@@ -82,5 +82,8 @@ func getPersonalFolderPath(t *testing.T) string {
 	if err != nil {
 		t.Fatalf("failed to get owner of personal folder: %v", err)
 	}
+	if user == nil || user.Email == "" {
+		t.Fatalf("owner %q of personal folder not found or has no email", folder.CreatedBy)
+	}
 	return "/Library/Users/" + user.Email
 }
