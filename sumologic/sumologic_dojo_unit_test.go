@@ -128,9 +128,6 @@ func noErr(t *testing.T, err error) {
 	}
 }
 
-func strPtr(s string) *string { return &s }
-func boolPtr(b bool) *bool    { return &b }
-
 func TestDojoAgentProfile(t *testing.T) {
 	f := newDojoFakeApi()
 	profileJSON := `{"id":"A1","name":"Bot","description":"d","tags":["x"],"avatar":{"type":"simple","symbolId":1,"bgColor":"#FF5C5D"},

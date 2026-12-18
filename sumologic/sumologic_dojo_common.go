@@ -55,3 +55,7 @@ func (s *Client) dojoDelete(urlPath string, out interface{}) error {
 	data, err := s.Delete(urlPath)
 	return dojoDecode(data, err, out)
 }
+
+func strPtr(s string) *string { return &s }
+
+func boolPtr(b bool) *bool { return &b }

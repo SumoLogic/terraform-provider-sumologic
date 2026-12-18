@@ -1,0 +1,314 @@
+package sumologic
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
+)
+
+// These tests run the sumologic_dojo_* resource functions against the fake from sumologic_dojo_unit_test.go.
+
+func dojoResourceData(t *testing.T, r *schema.Resource, config map[string]interface{}) *schema.ResourceData {
+	t.Helper()
+	return schema.TestResourceDataRaw(t, r.Schema, config)
+}
+
+const dojoAgentJSON = `{"id":"A1","name":"Bot","description":"d","tags":["b","a"],"enabled":false,"learnings":true,
+	"avatar":{"type":"simple","symbolId":3,"bgColor":"#FF5C5D"},
+	"configurability":{"core":true,"knowledge":true,"connectedSystem":true,"trigger":true,"skill":true,"instruction":true}}`
+
+func TestDojoAgentResourceCreateAndRead(t *testing.T) {
+	f := newDojoFakeApi()
+	f.on("POST", "/v1/dojo/agents", ok(dojoAgentJSON))
+	f.on("GET", "/v1/dojo/agent/A1", ok(dojoAgentJSON))
+	c := f.client(t)
+
+	d := dojoResourceData(t, resourceSumologicDojoAgent(), map[string]interface{}{
+		"name": "Bot", "description": "d", "tags": []interface{}{"b", "a"},
+		"avatar": []interface{}{map[string]interface{}{"type": "simple", "bg_color": "#FF5C5D", "symbol_id": 3}},
+	})
+	noErr(t, resourceSumologicDojoAgentCreate(d, c))
+	if d.Id() != "A1" {
+		t.Fatalf("expected id A1, got %q", d.Id())
+	}
+
+	// enabled and learnings were not configured, so they must not be sent (the current value is kept).
+	body := f.requests[0].Body
+	if strings.Contains(body, `"enabled"`) || strings.Contains(body, `"learnings"`) {
+		t.Fatalf("unset booleans must not be sent: %s", body)
+	}
+	if !strings.Contains(body, `"symbolId":3`) || !strings.Contains(body, `"tags":["a","b"]`) {
+		t.Fatalf("unexpected create body: %s", body)
+	}
+	if d.Get("enabled") != false || d.Get("learnings") != true {
+		t.Fatalf("expected the values chosen by the API in state")
+	}
+	avatar := d.Get("avatar").([]interface{})[0].(map[string]interface{})
+	if avatar["symbol_id"] != 3 || avatar["bg_color"] != "#FF5C5D" {
+		t.Fatalf("unexpected avatar in state: %v", avatar)
+	}
+}
+
+func TestDojoAgentResourceSendsExplicitFalse(t *testing.T) {
+	f := newDojoFakeApi()
+	f.on("POST", "/v1/dojo/agents", ok(dojoAgentJSON))
+	f.on("GET", "/v1/dojo/agent/A1", ok(dojoAgentJSON))
+	c := f.client(t)
+
+	d := dojoResourceData(t, resourceSumologicDojoAgent(), map[string]interface{}{
+		"name": "Bot", "description": "d", "enabled": false,
+		"avatar": []interface{}{map[string]interface{}{"type": "simple", "bg_color": "#FF5C5D", "symbol_id": 3}},
+	})
+	noErr(t, resourceSumologicDojoAgentCreate(d, c))
+	if body := f.requests[0].Body; !strings.Contains(body, `"enabled":false`) {
+		t.Fatalf("an explicit false must be sent: %s", body)
+	}
+}
+
+func TestDojoAgentResourceAvatarValidation(t *testing.T) {
+	c := newDojoFakeApi().client(t)
+	for name, avatar := range map[string]map[string]interface{}{
+		"simple without symbol": {"type": "simple", "bg_color": "#000000"},
+		"image without content": {"type": "image", "bg_color": "#000000", "image_content_format": "png"},
+	} {
+		d := dojoResourceData(t, resourceSumologicDojoAgent(), map[string]interface{}{
+			"name": "Bot", "description": "d", "avatar": []interface{}{avatar},
+		})
+		if err := resourceSumologicDojoAgentCreate(d, c); err == nil {
+			t.Fatalf("%s: expected an error", name)
+		}
+	}
+}
+
+func TestDojoAgentResourceReadRemovesMissing(t *testing.T) {
+	c := newDojoFakeApi().client(t)
+	d := dojoResourceData(t, resourceSumologicDojoAgent(), map[string]interface{}{})
+	d.SetId("GONE")
+	noErr(t, resourceSumologicDojoAgentRead(d, c))
+	if d.Id() != "" {
+		t.Fatalf("expected the agent to be removed from state")
+	}
+}
+
+func TestDojoAgentResourceDeleteIgnoresAlreadyGone(t *testing.T) {
+	f := newDojoFakeApi()
+	f.on("DELETE", "/v1/dojo/agent/A1", dojoFakeRoute{404, `{"errors":[{"code":"not_found"}]}`})
+	c := f.client(t)
+	d := dojoResourceData(t, resourceSumologicDojoAgent(), map[string]interface{}{})
+	d.SetId("A1")
+	noErr(t, resourceSumologicDojoAgentDelete(d, c))
+
+	// A failure that is not "gone" must be reported.
+	f2 := newDojoFakeApi()
+	f2.on("DELETE", "/v1/dojo/agent/A1", dojoFakeRoute{403, `{"errors":[{"code":"forbidden"}]}`})
+	f2.on("GET", "/v1/dojo/agent/A1", ok(dojoAgentJSON))
+	if err := resourceSumologicDojoAgentDelete(d, f2.client(t)); err == nil {
+		t.Fatalf("expected the delete error")
+	}
+}
+
+func TestDojoCompositeId(t *testing.T) {
+	agentId, childId, err := dojoParseCompositeId("A1/int/with/slashes")
+	noErr(t, err)
+	if agentId != "A1" || childId != "int/with/slashes" {
+		t.Fatalf("got %q %q", agentId, childId)
+	}
+	for _, bad := range []string{"", "A1", "A1/", "/x"} {
+		if _, _, err := dojoParseCompositeId(bad); err == nil {
+			t.Fatalf("expected an error for %q", bad)
+		}
+	}
+}
+
+func TestDojoInstructionResource(t *testing.T) {
+	f := newDojoFakeApi()
+	f.on("PUT", "/v1/dojo/agent/A1/instruction",
+		ok(`{"agentId":"A1","content":"be nice"}`), ok(`{"agentId":"A1","content":""}`))
+	f.on("GET", "/v1/dojo/agent/A1/instruction", ok(`{"agentId":"A1","content":"be nice"}`))
+	c := f.client(t)
+
+	d := dojoResourceData(t, resourceSumologicDojoAgentInstruction(), map[string]interface{}{"agent_id": "A1", "content": "be nice"})
+	noErr(t, resourceSumologicDojoAgentInstructionCreate(d, c))
+	if d.Id() != "A1" || d.Get("content") != "be nice" {
+		t.Fatalf("unexpected state: id=%q content=%q", d.Id(), d.Get("content"))
+	}
+
+	noErr(t, resourceSumologicDojoAgentInstructionDelete(d, c))
+	assertRequest(t, f.lastWrite(t), "PUT", "/v1/dojo/agent/A1/instruction", map[string]string{"content": ""})
+}
+
+func TestDojoSkillResource(t *testing.T) {
+	f := newDojoFakeApi()
+	skill := `{"id":"K1","title":"t","description":"d","content":"c","agentId":"A1","origin":"user"}`
+	f.on("POST", "/v1/dojo/agent/A1/skill", ok(skill))
+	f.on("GET", "/v1/dojo/agent/A1/skill/K1", ok(skill))
+	f.on("DELETE", "/v1/dojo/agent/A1/skill/K1", ok(`{"status":"ok"}`))
+	c := f.client(t)
+
+	d := dojoResourceData(t, resourceSumologicDojoAgentSkill(), map[string]interface{}{
+		"agent_id": "A1", "title": "t", "description": "d", "content": "c",
+	})
+	noErr(t, resourceSumologicDojoAgentSkillCreate(d, c))
+	if d.Id() != "A1/K1" || d.Get("skill_id") != "K1" || d.Get("origin") != "user" {
+		t.Fatalf("unexpected state: id=%q", d.Id())
+	}
+	noErr(t, resourceSumologicDojoAgentSkillDelete(d, c))
+	assertRequest(t, f.lastWrite(t), "DELETE", "/v1/dojo/agent/A1/skill/K1", nil)
+
+	d.SetId("A1/missing")
+	noErr(t, resourceSumologicDojoAgentSkillRead(d, c))
+	if d.Id() != "" {
+		t.Fatalf("expected a missing skill to be removed from state")
+	}
+}
+
+func TestDojoKnowledgeDocumentResourceWaitsForJobs(t *testing.T) {
+	old := dojoJobPollInterval
+	dojoJobPollInterval = time.Millisecond
+	t.Cleanup(func() { dojoJobPollInterval = old })
+
+	job := func(id, op, status string) string {
+		return `{"documentId":"D1","jobId":"` + id + `","op":"` + op + `","status":"` + status + `","createdAt":"1"}`
+	}
+	doc := `{"id":"D1","title":"t","contentFormat":"md","content":"","agentId":"A1","createdAt":"1","updatedAt":"2"}`
+	f := newDojoFakeApi()
+	f.on("POST", "/v1/dojo/agent/A1/knowledge_document", dojoFakeRoute{202, job("J1", "CREATE", "QUEUED")})
+	f.on("GET", "/v1/dojo/agent/A1/knowledge_document_job/J1", ok(job("J1", "CREATE", "RUNNING")), ok(job("J1", "CREATE", "SUCCEEDED")))
+	f.on("GET", "/v1/dojo/agent/A1/knowledge_document/D1", ok(doc))
+	f.on("DELETE", "/v1/dojo/agent/A1/knowledge_document/D1", dojoFakeRoute{202, job("J2", "DELETE", "QUEUED")})
+	f.on("GET", "/v1/dojo/agent/A1/knowledge_document_job/J2", ok(job("J2", "DELETE", "FAILED")))
+	c := f.client(t)
+
+	d := dojoResourceData(t, resourceSumologicDojoAgentKnowledgeDocument(), map[string]interface{}{
+		"agent_id": "A1", "title": "t", "content_format": "md", "content": "YQ==",
+	})
+	noErr(t, resourceSumologicDojoAgentKnowledgeDocumentCreate(d, c))
+	if d.Id() != "A1/D1" {
+		t.Fatalf("unexpected id %q", d.Id())
+	}
+	if n := f.count("GET", "/v1/dojo/agent/A1/knowledge_document_job/J1"); n != 2 {
+		t.Fatalf("expected the create job to be polled until it succeeded, got %d polls", n)
+	}
+	// The API returns no content for a file document, so the configured content must stay in state.
+	if d.Get("content") != "YQ==" {
+		t.Fatalf("content was overwritten: %q", d.Get("content"))
+	}
+
+	if err := resourceSumologicDojoAgentKnowledgeDocumentDelete(d, c); err == nil {
+		t.Fatalf("a failed delete job must be reported")
+	}
+}
+
+func TestDojoTaskResourceRoundTripsTriggers(t *testing.T) {
+	f := newDojoFakeApi()
+	task := `{"id":"T1","agentId":"A1","name":"n","instruction":"i","taskType":"custom","origin":"user","enabled":false,
+		"triggers":[{"id":"TR1","eventType":"insight","enabled":true,"condition":{"mode":"include","clauses":[[
+			{"subject":"severity","operator":"in","value":["HIGH","CRITICAL"]},{"subject":"closed","operator":"exists"}]]}}]}`
+	f.on("POST", "/v1/dojo/agent/A1/tasks", ok(task))
+	f.on("GET", "/v1/dojo/agent/A1/task/T1", ok(task))
+	f.on("PUT", "/v1/dojo/agent/A1/task/T1", ok(task))
+	f.on("PUT", "/v1/dojo/agent/A1/task/T1/toggle", ok(``))
+	c := f.client(t)
+
+	d := dojoResourceData(t, resourceSumologicDojoAgentTask(), map[string]interface{}{
+		"agent_id": "A1", "name": "n", "instruction": "i", "enabled": false,
+		"trigger": []interface{}{map[string]interface{}{
+			"event_type": "insight",
+			"clause": []interface{}{map[string]interface{}{
+				"condition": []interface{}{
+					map[string]interface{}{"subject": "severity", "operator": "in", "value": `["HIGH","CRITICAL"]`},
+					map[string]interface{}{"subject": "closed", "operator": "exists"},
+				},
+			}},
+		}},
+	})
+	noErr(t, resourceSumologicDojoAgentTaskCreate(d, c))
+	assertRequest(t, f.requests[0], "POST", "/v1/dojo/agent/A1/tasks", map[string]interface{}{
+		"name": "n", "instruction": "i", "enabled": false,
+		"triggers": []interface{}{map[string]interface{}{
+			"eventType": "insight", "enabled": true,
+			"condition": map[string]interface{}{"mode": "include", "clauses": []interface{}{[]interface{}{
+				map[string]interface{}{"subject": "severity", "operator": "in", "value": []string{"HIGH", "CRITICAL"}},
+				map[string]interface{}{"subject": "closed", "operator": "exists"},
+			}}},
+		}},
+	})
+	if d.Id() != "A1/T1" {
+		t.Fatalf("unexpected id %q", d.Id())
+	}
+	triggers := d.Get("trigger").([]interface{})
+	if len(triggers) != 1 {
+		t.Fatalf("unexpected triggers in state: %v", triggers)
+	}
+	trigger := triggers[0].(map[string]interface{})
+	cond := trigger["clause"].([]interface{})[0].(map[string]interface{})["condition"].([]interface{})
+	if trigger["id"] != "TR1" || cond[0].(map[string]interface{})["value"] != `["HIGH","CRITICAL"]` || cond[1].(map[string]interface{})["value"] != "" {
+		t.Fatalf("triggers did not round trip: %v", triggers)
+	}
+}
+
+func TestDojoTaskResourceRejectsInvalidValueJSON(t *testing.T) {
+	c := newDojoFakeApi().client(t)
+	d := dojoResourceData(t, resourceSumologicDojoAgentTask(), map[string]interface{}{
+		"agent_id": "A1", "name": "n", "instruction": "i",
+		"trigger": []interface{}{map[string]interface{}{
+			"event_type": "cron",
+			"clause": []interface{}{map[string]interface{}{
+				"condition": []interface{}{map[string]interface{}{"subject": "x", "operator": "eq", "value": "not json"}},
+			}},
+		}},
+	})
+	err := resourceSumologicDojoAgentTaskCreate(d, c)
+	if err == nil || !strings.Contains(err.Error(), "jsonencode") {
+		t.Fatalf("expected a hint to use jsonencode, got %v", err)
+	}
+}
+
+func TestDojoIntegrationResource(t *testing.T) {
+	f := newDojoFakeApi()
+	connected := `{"id":"soar:1/x","name":"CrowdStrike","type":"mcp","status":"connected","connection":{"id":"conn-1","name":"c"},
+		"toolGroups":[{"name":"Read","toolCount":2,"enabledToolCount":2,"tools":[{"id":"t1","name":"A","policy":"allow"},{"id":"t2","name":"B","policy":"ask"}]}]}`
+	f.on("PUT", "/v1/dojo/agents/A1/integrations/soar:1/x/connection", ok(connected))
+	f.on("PATCH", "/v1/dojo/agents/A1/integrations/soar:1/x/tools", ok(connected))
+	f.on("GET", "/v1/dojo/agents/A1/integrations", ok(`{"canEdit":true,"canChangeOwnership":false,"integrations":[`+connected+`]}`))
+	f.on("DELETE", "/v1/dojo/agents/A1/integrations/soar:1/x/connection", ok(`{"id":"soar:1/x","name":"CrowdStrike","type":"mcp","status":"not_connected"}`))
+	c := f.client(t)
+
+	d := dojoResourceData(t, resourceSumologicDojoAgentIntegration(), map[string]interface{}{
+		"agent_id": "A1", "integration_id": "soar:1/x", "connection_id": "conn-1",
+		"tool_policy": map[string]interface{}{"t1": "deny"},
+	})
+	noErr(t, resourceSumologicDojoAgentIntegrationCreate(d, c))
+	if d.Id() != "A1/soar:1/x" {
+		t.Fatalf("unexpected id %q", d.Id())
+	}
+	assertRequest(t, f.requests[1], "PUT", "/v1/dojo/agents/A1/integrations/soar:1/x/connection", map[string]string{"id": "conn-1"})
+	patch := f.requests[len(f.requests)-2]
+	assertRequest(t, patch, "PATCH", "/v1/dojo/agents/A1/integrations/soar:1/x/tools",
+		map[string]interface{}{"tools": []map[string]string{{"id": "t1", "policy": "deny"}}})
+
+	// Every tool is exposed, but only the configured ones are tracked in tool_policy.
+	if tools := d.Get("tools").(map[string]interface{}); len(tools) != 2 {
+		t.Fatalf("unexpected tools: %v", tools)
+	}
+	if policy := d.Get("tool_policy").(map[string]interface{}); len(policy) != 1 || policy["t1"] != "allow" {
+		t.Fatalf("expected only t1 to be tracked, with the policy the API reports: %v", policy)
+	}
+
+	noErr(t, resourceSumologicDojoAgentIntegrationDelete(d, c))
+	assertRequest(t, f.lastWrite(t), "DELETE", "/v1/dojo/agents/A1/integrations/soar:1/x/connection", nil)
+}
+
+func TestDojoIntegrationResourceDisconnectedIsRemovedFromState(t *testing.T) {
+	f := newDojoFakeApi()
+	f.on("GET", "/v1/dojo/agents/A1/integrations", ok(`{"canEdit":true,"canChangeOwnership":false,"integrations":[{"id":"i1","name":"n","type":"mcp","status":"not_connected"}]}`))
+	c := f.client(t)
+	d := dojoResourceData(t, resourceSumologicDojoAgentIntegration(), map[string]interface{}{})
+	d.SetId("A1/i1")
+	noErr(t, resourceSumologicDojoAgentIntegrationRead(d, c))
+	if d.Id() != "" {
+		t.Fatalf("a disconnected integration must be removed from state")
+	}
+}
