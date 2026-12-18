@@ -1,6 +1,15 @@
 ## X.Y.Z (Unreleased)
 * Add new change notes here
 
+FEATURES:
+* **New Resource:** `sumologic_dojo_agent` manages a Dojo AI agent profile.
+* **New Resource:** `sumologic_dojo_agent_instruction` manages the instruction of an agent.
+* **New Resource:** `sumologic_dojo_agent_skill` manages a skill of an agent.
+* **New Resource:** `sumologic_dojo_agent_knowledge_source` manages a knowledge source of an agent (synchronous).
+* **New Resource:** `sumologic_dojo_agent_knowledge_document` manages a knowledge document of an agent.
+* **New Resource:** `sumologic_dojo_agent_task` manages a task of an agent, with its triggers.
+* **New Resource:** `sumologic_dojo_agent_integration` connects an integration to an agent and sets its tool policies.
+
 ## 3.5.2 (December 16, 2026)
 BUG FIXES:
 * `sumologic_kinesis_log_source`: the `path` and `authentication` blocks are now read back from Sumo Logic into the state. Previously they were only ever taken from the configuration, so a change made outside Terraform (for example turning S3 replay off) was not detected, and an imported source had neither block. `access_key` and `secret_key` are not read back, and a source without S3 replay does not get new blocks in the state.
