@@ -94,7 +94,9 @@ func resourceSumologicDojoAgentKnowledgeDocumentRead(d *schema.ResourceData, met
 	d.Set("document_id", doc.Id)
 	d.Set("title", doc.Title)
 	d.Set("content_format", doc.ContentFormat)
-	// The API returns no content for a file document (pdf, csv, md, txt), so the configured content stays.
+	// The API returns no content for a file document (pdf, csv, md, txt), so the configured content stays and an
+	// edit made outside Terraform is not detected. Hashing the configured content would not help: it would come from
+	// our own configuration, not from Sumo Logic. Documented under "Drift detection" on the docs page.
 	if doc.Content != "" {
 		d.Set("content", doc.Content)
 	}

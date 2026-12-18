@@ -82,7 +82,8 @@ func resourceSumologicDojoAgentKnowledgeSourceRead(d *schema.ResourceData, meta 
 	d.Set("title", source.Title)
 	d.Set("content_format", source.ContentFormat)
 	// The API does not document how it returns a file, so only text is read back; for a file the configured
-	// (base64) content stays in state.
+	// (base64) content stays in state and an edit made outside Terraform is not detected. Documented under
+	// "Drift detection" on the docs page.
 	if source.ContentFormat == "text" {
 		d.Set("content", source.Content)
 	}

@@ -68,6 +68,13 @@ The following arguments are supported:
 - `content_format` - (Required) Format of the content: `text`, `pdf`, `csv`, `md` or `txt`.
 - `content` - (Required) For `text`, the raw text. For `pdf`, `csv`, `md` and `txt`, the base64-encoded file (use `filebase64`). Terraform reads the content back only for `text`, so a change made outside Terraform to a file source is not detected.
 
+## Drift detection
+
+Terraform detects a change to `content` only when you change it in the configuration, and for the `text` format also
+when the text is edited outside Terraform. For `pdf`, `csv`, `md` and `txt` the API does not return the file, so Terraform
+keeps the `content` you configured and cannot see an edit made in the Sumo Logic UI or through the API. To replace
+such a document with the configured file, change `content`, or run `terraform apply -replace=<address>`.
+
 ## Attributes Reference
 
 - `id` - `<agent_id>/<source_id>`.
