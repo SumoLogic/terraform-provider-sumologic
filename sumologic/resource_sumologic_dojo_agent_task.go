@@ -16,6 +16,8 @@ var dojoTriggerOperators = []string{
 	"containsSubstring", "startsWith", "endsWith", "exists", "notExists",
 }
 
+// NOTE: custom tasks are not generally available yet. Until Sumo Logic enables them for an organization, creating
+// a task fails with dojo:feature_not_enabled, so this resource has no acceptance test.
 func resourceSumologicDojoAgentTask() *schema.Resource {
 	return &schema.Resource{
 		Create:   resourceSumologicDojoAgentTaskCreate,

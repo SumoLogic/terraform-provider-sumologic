@@ -6,9 +6,11 @@ description: |-
 ---
 
 # sumologic_dojo_agent_task
+~> **Note:** Custom tasks are not generally available yet. Until Sumo Logic enables them for your organization,
+creating a task fails with `dojo:feature_not_enabled`.
+
 Provides a custom task of a [Dojo agent](dojo_agent.html): an instruction the agent runs when one of the task's
-triggers fires. An agent can have at most 10 tasks. Custom tasks must be enabled for your organization, or
-creating one fails with `dojo:feature_not_enabled`.
+triggers fires. An agent can have at most 10 tasks.
 
 ## Example Usage
 
