@@ -312,3 +312,18 @@ func TestDojoIntegrationResourceDisconnectedIsRemovedFromState(t *testing.T) {
 		t.Fatalf("a disconnected integration must be removed from state")
 	}
 }
+
+func TestDojoAgentAvatarColorDiffIgnoresCase(t *testing.T) {
+	// The API returns the color in lowercase, so a different case alone must not produce a plan.
+	avatar := resourceSumologicDojoAgent().Schema["avatar"].Elem.(*schema.Resource)
+	suppress := avatar.Schema["bg_color"].DiffSuppressFunc
+	if suppress == nil {
+		t.Fatalf("bg_color must suppress case-only differences")
+	}
+	if !suppress("avatar.0.bg_color", "#ff5c5d", "#FF5C5D", nil) {
+		t.Fatalf("a case-only difference must be suppressed")
+	}
+	if suppress("avatar.0.bg_color", "#ff5c5d", "#3366FF", nil) {
+		t.Fatalf("a real color change must not be suppressed")
+	}
+}

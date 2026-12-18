@@ -64,6 +64,10 @@ func resourceSumologicDojoAgent() *schema.Resource {
 						"bg_color": {
 							Type:     schema.TypeString,
 							Required: true,
+							// The API returns the color in lowercase whatever case it was sent in.
+							DiffSuppressFunc: func(_, old, new string, _ *schema.ResourceData) bool {
+								return strings.EqualFold(old, new)
+							},
 						},
 						"symbol_id": {
 							Type:     schema.TypeInt,

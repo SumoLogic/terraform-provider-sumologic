@@ -82,7 +82,7 @@ The following arguments are supported:
 ### Schema for `avatar`
 
 - `type` - (Required) `simple` for a built-in symbol, or `image` for an uploaded image.
-- `bg_color` - (Required) Background color as an RGB code, for example `#FF5C5D`.
+- `bg_color` - (Required) Background color as an RGB code, for example `#FF5C5D`. Sumo Logic stores it in lowercase; a difference in case alone is not a change.
 - `symbol_id` - (Optional) ID of the built-in symbol. Required when `type` is `simple`, ignored otherwise.
 - `image_content_format` - (Optional) Format of the image: `jpg`, `gif`, `png` or `webp`. Required when `type` is `image`.
 - `image_content` - (Optional) The base64-encoded image file. Required when `type` is `image`. The API never returns it, so Terraform cannot detect a change made outside Terraform.
