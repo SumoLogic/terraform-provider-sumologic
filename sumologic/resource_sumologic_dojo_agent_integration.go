@@ -5,7 +5,6 @@ import (
 	"log"
 
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
-	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
 )
 
 // A connected system: one integration of the org connected to an agent through one of its connections.
@@ -34,13 +33,12 @@ func resourceSumologicDojoAgentIntegration() *schema.Resource {
 				Type:     schema.TypeString,
 				Required: true,
 			},
+			// The policy of each tool must be allow, ask or deny. The SDK does not validate the values of a map at plan
+			// time, so an invalid value is only rejected by the API during apply.
 			"tool_policy": {
 				Type:     schema.TypeMap,
 				Optional: true,
-				Elem: &schema.Schema{
-					Type:         schema.TypeString,
-					ValidateFunc: validation.StringInSlice([]string{"allow", "ask", "deny"}, false),
-				},
+				Elem:     &schema.Schema{Type: schema.TypeString},
 			},
 			"name": {
 				Type:     schema.TypeString,

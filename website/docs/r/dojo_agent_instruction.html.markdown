@@ -35,7 +35,7 @@ resource "sumologic_dojo_agent_instruction" "triage" {
 The following arguments are supported:
 
 - `agent_id` - (Required, ForceNew) The ID of the agent.
-- `content` - (Required) The instruction. Between 1 and 12000 characters.
+- `content` - (Required) The instruction. At most 12000 characters. An empty string is allowed and clears the instruction.
 
 ## Attributes Reference
 

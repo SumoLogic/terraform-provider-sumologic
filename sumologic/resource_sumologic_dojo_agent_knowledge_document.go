@@ -1,6 +1,7 @@
 package sumologic
 
 import (
+	"fmt"
 	"log"
 	"time"
 
@@ -61,6 +62,9 @@ func resourceSumologicDojoAgentKnowledgeDocumentCreate(d *schema.ResourceData, m
 	})
 	if err != nil {
 		return err
+	}
+	if job.DocumentId == "" {
+		return fmt.Errorf("Sumo Logic accepted the knowledge document but did not return its ID (job %s)", job.JobId)
 	}
 	// Track the document right away, so that a failed or slow indexing job is not left behind untracked.
 	d.SetId(dojoCompositeId(agentId, job.DocumentId))

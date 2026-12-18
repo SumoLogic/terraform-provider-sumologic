@@ -480,3 +480,67 @@ func TestDojoIntegrationRemovedToolPolicyReconnects(t *testing.T) {
 		t.Fatalf("expected the policies to be patched")
 	}
 }
+
+func TestDojoTaskConditionValueMustBeJSON(t *testing.T) {
+	value := resourceSumologicDojoAgentTask().Schema["trigger"].Elem.(*schema.Resource).
+		Schema["clause"].Elem.(*schema.Resource).
+		Schema["condition"].Elem.(*schema.Resource).
+		Schema["value"]
+	if value.ValidateFunc == nil {
+		t.Fatalf("value must be validated at plan time")
+	}
+	for _, good := range []string{`"a"`, `["a","b"]`, `5`, `true`} {
+		if _, errs := value.ValidateFunc(good, "value"); len(errs) != 0 {
+			t.Errorf("%s is valid JSON: %v", good, errs)
+		}
+	}
+	for _, bad := range []string{`abc`, `["a",`} {
+		if _, errs := value.ValidateFunc(bad, "value"); len(errs) == 0 {
+			t.Errorf("%s is not valid JSON", bad)
+		}
+	}
+}
+
+func TestDojoKnowledgeDocumentCreateNeedsADocumentId(t *testing.T) {
+	f := newDojoFakeApi()
+	f.on("POST", "/v1/dojo/agent/A1/knowledge_document", dojoFakeRoute{202, `{"jobId":"J1","op":"CREATE","status":"QUEUED","createdAt":"1"}`})
+	c := f.client(t)
+	d := dojoResourceData(t, resourceSumologicDojoAgentKnowledgeDocument(), map[string]interface{}{
+		"agent_id": "A1", "title": "t", "content_format": "text", "content": "x",
+	})
+	err := resourceSumologicDojoAgentKnowledgeDocumentCreate(d, c)
+	if err == nil || !strings.Contains(err.Error(), "did not return its ID") {
+		t.Fatalf("expected an error about the missing ID, got %v", err)
+	}
+	if d.Id() != "" {
+		t.Fatalf("a document without an ID must not be tracked, id=%q", d.Id())
+	}
+}
+
+func TestDojoAgentAvatarFieldsMustMatchType(t *testing.T) {
+	cases := []struct {
+		name    string
+		avatar  map[string]interface{}
+		wantErr string
+	}{
+		{"simple", map[string]interface{}{"type": "simple", "bg_color": "#000000", "symbol_id": 3}, ""},
+		{"image", map[string]interface{}{"type": "image", "bg_color": "#000000", "image_content_format": "png", "image_content": "YQ=="}, ""},
+		{"simple without symbol", map[string]interface{}{"type": "simple", "bg_color": "#000000"}, "symbol_id is required"},
+		{"simple with image", map[string]interface{}{"type": "simple", "bg_color": "#000000", "symbol_id": 3, "image_content": "YQ=="}, "can only be set when"},
+		{"image with symbol", map[string]interface{}{"type": "image", "bg_color": "#000000", "symbol_id": 3, "image_content_format": "png", "image_content": "YQ=="}, "symbol_id can only be set"},
+		{"image without content", map[string]interface{}{"type": "image", "bg_color": "#000000", "image_content_format": "png"}, "are required"},
+	}
+	r := resourceSumologicDojoAgent()
+	for _, tc := range cases {
+		cfg := terraform.NewResourceConfigRaw(map[string]interface{}{
+			"name": "n", "description": "d", "avatar": []interface{}{tc.avatar},
+		})
+		_, err := r.Diff(context.Background(), nil, cfg, nil)
+		switch {
+		case tc.wantErr == "" && err != nil:
+			t.Errorf("%s: unexpected error: %v", tc.name, err)
+		case tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)):
+			t.Errorf("%s: expected an error containing %q, got %v", tc.name, tc.wantErr, err)
+		}
+	}
+}

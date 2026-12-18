@@ -1,6 +1,7 @@
 package sumologic
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"strings"
@@ -18,6 +19,8 @@ func resourceSumologicDojoAgent() *schema.Resource {
 		Importer: &schema.ResourceImporter{
 			State: schema.ImportStatePassthrough,
 		},
+
+		CustomizeDiff: validateDojoAgentAvatar,
 
 		Schema: map[string]*schema.Schema{
 			"name": {
@@ -95,6 +98,48 @@ func resourceSumologicDojoAgent() *schema.Resource {
 			},
 		},
 	}
+}
+
+// validateDojoAgentAvatar checks at plan time that the avatar fields fit its type. A value that is not known yet
+// (for example read from another resource) counts as set, so planning never fails spuriously.
+func validateDojoAgentAvatar(_ context.Context, d *schema.ResourceDiff, _ interface{}) error {
+	items, ok := d.Get("avatar").([]interface{})
+	if !ok || len(items) == 0 || items[0] == nil {
+		return nil
+	}
+	avatar := items[0].(map[string]interface{})
+	set := func(attr string) bool {
+		if !d.NewValueKnown("avatar.0." + attr) {
+			return true
+		}
+		switch v := avatar[attr].(type) {
+		case string:
+			return v != ""
+		case int:
+			return v != 0
+		}
+		return false
+	}
+	if !d.NewValueKnown("avatar.0.type") {
+		return nil
+	}
+	switch avatar["type"] {
+	case "simple":
+		if !set("symbol_id") {
+			return fmt.Errorf("avatar.symbol_id is required when avatar.type is \"simple\"")
+		}
+		if set("image_content") || set("image_content_format") {
+			return fmt.Errorf("avatar.image_content and avatar.image_content_format can only be set when avatar.type is \"image\"")
+		}
+	case "image":
+		if !set("image_content") || !set("image_content_format") {
+			return fmt.Errorf("avatar.image_content and avatar.image_content_format are required when avatar.type is \"image\"")
+		}
+		if set("symbol_id") {
+			return fmt.Errorf("avatar.symbol_id can only be set when avatar.type is \"simple\"")
+		}
+	}
+	return nil
 }
 
 func expandDojoAvatar(d *schema.ResourceData) (DojoCreateAvatarRequest, error) {

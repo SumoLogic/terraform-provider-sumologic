@@ -33,7 +33,7 @@ func resourceSumologicDojoAgentInstruction() *schema.Resource {
 			"content": {
 				Type:         schema.TypeString,
 				Required:     true,
-				ValidateFunc: validation.StringLenBetween(1, 12000),
+				ValidateFunc: validation.StringLenBetween(0, 12000),
 			},
 		},
 	}

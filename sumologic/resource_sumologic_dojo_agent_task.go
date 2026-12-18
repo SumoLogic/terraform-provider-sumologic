@@ -98,6 +98,7 @@ func resourceSumologicDojoAgentTask() *schema.Resource {
 													Type:             schema.TypeString,
 													Optional:         true,
 													Description:      "JSON encoded value",
+													ValidateFunc:     validation.StringIsJSON,
 													DiffSuppressFunc: dojoJSONValuesEqual,
 												},
 											},
