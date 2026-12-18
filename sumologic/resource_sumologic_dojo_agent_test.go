@@ -11,8 +11,9 @@ import (
 )
 
 // Side effects: every test creates its own agent named tf-acc-test-*, disabled so it can never run, and
-// everything else lives on that agent and is removed with it. Tasks are created disabled. Nothing starts a run
-// and nothing changes grants or the Owner.
+// everything else lives on that agent and is removed with it. Nothing starts a run and nothing changes grants or
+// the Owner. There is no acceptance test for sumologic_dojo_agent_task: custom tasks are switched off for every
+// organization for now, so creating one fails with dojo:feature_not_enabled.
 
 func testAccDojoAgentConfig(name, description string, enabled bool) string {
 	return fmt.Sprintf(`
@@ -84,7 +85,7 @@ func TestAccSumologicDojoAgent_basic(t *testing.T) {
 }
 
 // testAccDojoSkipIfNotEnabled skips a test whose step failed only because the organization does not have the
-// feature: custom tasks and the knowledge document API are switched on per organization.
+// feature: the knowledge document API is switched on per organization.
 func testAccDojoSkipIfNotEnabled(t *testing.T) func(error) error {
 	return func(err error) error {
 		if err != nil && strings.Contains(err.Error(), "dojo:feature_not_enabled") {
@@ -179,60 +180,6 @@ resource "sumologic_dojo_agent_knowledge_document" "test" {
 				ImportStateVerify:       true,
 				ImportStateVerifyIgnore: []string{"content"},
 			},
-		},
-	})
-}
-
-// Skipped unless custom tasks are enabled for the organization.
-func TestAccSumologicDojoAgentTask_basic(t *testing.T) {
-	name := acctest.RandomWithPrefix("tf-acc-test")
-	config := func(enabled bool) string {
-		return testAccDojoAgentConfig(name, "task", false) + fmt.Sprintf(`
-resource "sumologic_dojo_agent_task" "test" {
-  agent_id    = sumologic_dojo_agent.test.id
-  name        = "tf-acc-test task"
-  instruction = "Do nothing."
-  enabled     = %t
-
-  trigger {
-    event_type = "webhook"
-    enabled    = false
-
-    clause {
-      condition {
-        subject  = "severity"
-        operator = "in"
-        value    = jsonencode(["HIGH", "CRITICAL"])
-      }
-      condition {
-        subject  = "closed"
-        operator = "exists"
-      }
-    }
-  }
-}
-`, enabled)
-	}
-	resource.Test(t, resource.TestCase{
-		PreCheck:     func() { testAccPreCheck(t) },
-		Providers:    testAccProviders,
-		CheckDestroy: testAccCheckDojoAgentDestroy,
-		ErrorCheck:   testAccDojoSkipIfNotEnabled(t),
-		Steps: []resource.TestStep{
-			{
-				Config: config(false),
-				Check: resource.ComposeTestCheckFunc(
-					resource.TestCheckResourceAttr("sumologic_dojo_agent_task.test", "enabled", "false"),
-					resource.TestCheckResourceAttr("sumologic_dojo_agent_task.test", "trigger.0.event_type", "webhook"),
-					resource.TestCheckResourceAttr("sumologic_dojo_agent_task.test", "trigger.0.clause.0.condition.#", "2"),
-					resource.TestCheckResourceAttr("sumologic_dojo_agent_task.test", "trigger.0.clause.0.condition.0.value", `["HIGH","CRITICAL"]`),
-				),
-			},
-			{
-				Config: config(true),
-				Check:  resource.TestCheckResourceAttr("sumologic_dojo_agent_task.test", "enabled", "true"),
-			},
-			{ResourceName: "sumologic_dojo_agent_task.test", ImportState: true, ImportStateVerify: true},
 		},
 	})
 }
