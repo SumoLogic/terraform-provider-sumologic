@@ -100,6 +100,7 @@ func Provider() *schema.Provider {
 			"sumologic_dojo_agent":                               resourceSumologicDojoAgent(),
 			"sumologic_dojo_agent_instruction":                   resourceSumologicDojoAgentInstruction(),
 			"sumologic_dojo_agent_skill":                         resourceSumologicDojoAgentSkill(),
+			"sumologic_dojo_agent_knowledge_source":              resourceSumologicDojoAgentKnowledgeSource(),
 			"sumologic_dojo_agent_knowledge_document":            resourceSumologicDojoAgentKnowledgeDocument(),
 			"sumologic_dojo_agent_task":                          resourceSumologicDojoAgentTask(),
 			"sumologic_dojo_agent_integration":                   resourceSumologicDojoAgentIntegration(),

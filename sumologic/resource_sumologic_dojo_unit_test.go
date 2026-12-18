@@ -327,3 +327,34 @@ func TestDojoAgentAvatarColorDiffIgnoresCase(t *testing.T) {
 		t.Fatalf("a real color change must not be suppressed")
 	}
 }
+
+func TestDojoKnowledgeSourceResource(t *testing.T) {
+	f := newDojoFakeApi()
+	src := `{"id":"S1","title":"t","contentFormat":"text","content":"hello","agentId":"A1","createdAt":"1","updatedAt":"2"}`
+	f.on("POST", "/v1/dojo/agent/A1/knowledge_source", ok(src))
+	f.on("GET", "/v1/dojo/agent/A1/knowledge_source/S1", ok(src))
+	f.on("DELETE", "/v1/dojo/agent/A1/knowledge_source/S1", ok(`{"status":"ok","id":"S1"}`))
+	c := f.client(t)
+
+	d := dojoResourceData(t, resourceSumologicDojoAgentKnowledgeSource(), map[string]interface{}{
+		"agent_id": "A1", "title": "t", "content_format": "text", "content": "hello",
+	})
+	noErr(t, resourceSumologicDojoAgentKnowledgeSourceCreate(d, c))
+	if d.Id() != "A1/S1" || d.Get("source_id") != "S1" || d.Get("content") != "hello" {
+		t.Fatalf("unexpected state: id=%q", d.Id())
+	}
+	noErr(t, resourceSumologicDojoAgentKnowledgeSourceDelete(d, c))
+	assertRequest(t, f.lastWrite(t), "DELETE", "/v1/dojo/agent/A1/knowledge_source/S1", nil)
+
+	// A file is not read back, so the configured base64 content stays in state.
+	file := `{"id":"S2","title":"t","contentFormat":"md","content":"extracted text","agentId":"A1","createdAt":"1","updatedAt":"2"}`
+	f.on("GET", "/v1/dojo/agent/A1/knowledge_source/S2", ok(file))
+	d = dojoResourceData(t, resourceSumologicDojoAgentKnowledgeSource(), map[string]interface{}{
+		"agent_id": "A1", "title": "t", "content_format": "md", "content": "YQ==",
+	})
+	d.SetId("A1/S2")
+	noErr(t, resourceSumologicDojoAgentKnowledgeSourceRead(d, c))
+	if d.Get("content") != "YQ==" {
+		t.Fatalf("file content was overwritten: %q", d.Get("content"))
+	}
+}

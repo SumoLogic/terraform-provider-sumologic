@@ -9,7 +9,10 @@ description: |-
 Provides a knowledge document of a [Dojo agent](dojo_agent.html). Sumo Logic indexes the document in the background:
 creating, updating and destroying this resource wait until that job has finished, and fail if it fails.
 
-The knowledge document API must be enabled for your organization.
+The knowledge document API must be enabled for your organization (asynchronous indexing); otherwise creating a
+document fails with `dojo:feature_not_enabled`. In that case use
+[sumologic_dojo_agent_knowledge_source](dojo_agent_knowledge_source.html), which is what the Sumo Logic UI uses when
+asynchronous indexing is off. Do not manage the same content with both.
 
 ## Example Usage
 

@@ -5,6 +5,7 @@ FEATURES:
 * **New Resource:** `sumologic_dojo_agent` manages a Dojo AI agent profile.
 * **New Resource:** `sumologic_dojo_agent_instruction` manages the instruction of an agent.
 * **New Resource:** `sumologic_dojo_agent_skill` manages a skill of an agent.
+* **New Resource:** `sumologic_dojo_agent_knowledge_source` manages a knowledge source of an agent (synchronous).
 * **New Resource:** `sumologic_dojo_agent_knowledge_document` manages a knowledge document of an agent.
 * **New Resource:** `sumologic_dojo_agent_task` manages a task of an agent, with its triggers.
 * **New Resource:** `sumologic_dojo_agent_integration` connects an integration to an agent and sets its tool policies.
