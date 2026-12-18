@@ -1,11 +1,15 @@
 package sumologic
 
 import (
+	"context"
+	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
+	"github.com/hashicorp/terraform-plugin-sdk/v2/terraform"
 )
 
 // These tests run the sumologic_dojo_* resource functions against the fake from sumologic_dojo_unit_test.go.
@@ -356,5 +360,123 @@ func TestDojoKnowledgeSourceResource(t *testing.T) {
 	noErr(t, resourceSumologicDojoAgentKnowledgeSourceRead(d, c))
 	if d.Get("content") != "YQ==" {
 		t.Fatalf("file content was overwritten: %q", d.Get("content"))
+	}
+}
+
+func TestDojoJSONValuesEqual(t *testing.T) {
+	same := [][2]string{
+		{`["a","b"]`, `["a", "b"]`},
+		{`{"a":2,"b":1}`, `{"b":1,"a":2}`},
+		{`"a&b"`, `"a&b"`},
+		{`1`, `1.0`},
+		{``, ``},
+		{``, `null`},
+	}
+	for _, pair := range same {
+		if !dojoJSONValuesEqual("", pair[0], pair[1], nil) || !dojoJSONValuesEqual("", pair[1], pair[0], nil) {
+			t.Errorf("%s and %s are the same JSON value", pair[0], pair[1])
+		}
+	}
+	different := [][2]string{
+		{`["a","b"]`, `["b","a"]`},
+		{`"1"`, `1`},
+		{`true`, `"true"`},
+		{``, `"x"`},
+		{`["a"]`, `not json`},
+	}
+	for _, pair := range different {
+		if dojoJSONValuesEqual("", pair[0], pair[1], nil) {
+			t.Errorf("%s and %s are different", pair[0], pair[1])
+		}
+	}
+}
+
+// The value must survive being sent and read back, whatever way it was written in the configuration.
+func TestDojoTaskValueNeverShowsADiff(t *testing.T) {
+	for _, written := range []string{`["a", "b"]`, `{"b":1,"a":2}`, `"a&b"`, `1.0`} {
+		var sent interface{}
+		leaf := DojoTaskLeafCondition{Subject: "x", Operator: "eq"}
+		noErrJSON(t, written, &sent)
+		leaf.Value = sent
+		flat, err := flattenDojoTriggers([]DojoTaskTrigger{{EventType: "cron", Enabled: true,
+			Condition: DojoTaskTriggerCondition{Mode: "include", Clauses: [][]DojoTaskLeafCondition{{leaf}}}}})
+		noErr(t, err)
+		readBack := flat[0].(map[string]interface{})["clause"].([]interface{})[0].(map[string]interface{})["condition"].([]interface{})[0].(map[string]interface{})["value"].(string)
+		if !dojoJSONValuesEqual("", readBack, written, nil) {
+			t.Errorf("value %s reads back as %s and would show a diff", written, readBack)
+		}
+	}
+}
+
+func noErrJSON(t *testing.T, raw string, out interface{}) {
+	t.Helper()
+	if err := json.Unmarshal([]byte(raw), out); err != nil {
+		t.Fatalf("bad test JSON %q: %v", raw, err)
+	}
+}
+
+func TestDojoIntegrationRemovedToolPolicyReconnects(t *testing.T) {
+	connected := func(policy string) string {
+		return `{"id":"i1","name":"n","type":"mcp","status":"connected","connection":{"id":"c1","name":"c"},
+			"toolGroups":[{"name":"Read","toolCount":2,"enabledToolCount":2,"tools":[{"id":"t1","name":"A","policy":"` + policy + `"},{"id":"t2","name":"B","policy":"ask"}]}]}`
+	}
+	setup := func() (*dojoFakeApi, *Client) {
+		f := newDojoFakeApi()
+		f.on("PUT", "/v1/dojo/agents/A1/integrations/i1/connection", ok(connected("allow")))
+		f.on("DELETE", "/v1/dojo/agents/A1/integrations/i1/connection", ok(`{"id":"i1","name":"n","type":"mcp","status":"not_connected"}`))
+		f.on("PATCH", "/v1/dojo/agents/A1/integrations/i1/tools", ok(connected("deny")))
+		f.on("GET", "/v1/dojo/agents/A1/integrations", ok(`{"canEdit":true,"canChangeOwnership":false,"integrations":[`+connected("allow")+`]}`))
+		return f, f.client(t)
+	}
+	resource := resourceSumologicDojoAgentIntegration()
+	state := func(policies map[string]string) *terraform.InstanceState {
+		attrs := map[string]string{"agent_id": "A1", "integration_id": "i1", "connection_id": "c1", "tool_policy.%": fmt.Sprint(len(policies))}
+		for k, v := range policies {
+			attrs["tool_policy."+k] = v
+		}
+		return &terraform.InstanceState{ID: "A1/i1", Attributes: attrs}
+	}
+	update := func(c *Client, prior map[string]string, config map[string]interface{}) error {
+		cfg := map[string]interface{}{"agent_id": "A1", "integration_id": "i1", "connection_id": "c1"}
+		for k, v := range config {
+			cfg[k] = v
+		}
+		diff, err := resource.Diff(context.Background(), state(prior), terraform.NewResourceConfigRaw(cfg), c)
+		noErr(t, err)
+		if diff == nil {
+			return nil
+		}
+		d, err := schema.InternalMap(resource.Schema).Data(state(prior), diff)
+		noErr(t, err)
+		return resourceSumologicDojoAgentIntegrationUpdate(d, c)
+	}
+
+	// A tool removed from tool_policy: reconnect, then apply the policies that are left.
+	f, c := setup()
+	noErr(t, update(c, map[string]string{"t1": "deny", "t2": "ask"}, map[string]interface{}{"tool_policy": map[string]interface{}{"t2": "ask"}}))
+	if f.count("DELETE", "/v1/dojo/agents/A1/integrations/i1/connection") != 1 || f.count("PUT", "/v1/dojo/agents/A1/integrations/i1/connection") != 1 {
+		t.Fatalf("removing a tool must disconnect and connect again, requests: %v", f.requests)
+	}
+	assertRequest(t, f.lastWrite(t), "PATCH", "/v1/dojo/agents/A1/integrations/i1/tools",
+		map[string]interface{}{"tools": []map[string]string{{"id": "t2", "policy": "ask"}}})
+
+	// The whole argument removed: reconnect, and nothing left to apply.
+	f, c = setup()
+	noErr(t, update(c, map[string]string{"t1": "deny"}, nil))
+	if f.count("DELETE", "/v1/dojo/agents/A1/integrations/i1/connection") != 1 {
+		t.Fatalf("removing tool_policy must disconnect, requests: %v", f.requests)
+	}
+	if f.count("PATCH", "/v1/dojo/agents/A1/integrations/i1/tools") != 0 {
+		t.Fatalf("there is no policy left to apply")
+	}
+
+	// Changing or adding a policy must not disconnect.
+	f, c = setup()
+	noErr(t, update(c, map[string]string{"t1": "allow"}, map[string]interface{}{"tool_policy": map[string]interface{}{"t1": "deny", "t2": "ask"}}))
+	if f.count("DELETE", "/v1/dojo/agents/A1/integrations/i1/connection") != 0 {
+		t.Fatalf("changing a policy must not disconnect, requests: %v", f.requests)
+	}
+	if f.count("PATCH", "/v1/dojo/agents/A1/integrations/i1/tools") != 1 {
+		t.Fatalf("expected the policies to be patched")
 	}
 }

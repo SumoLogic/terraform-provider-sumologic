@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"reflect"
+	"strings"
 
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
@@ -93,9 +95,10 @@ func resourceSumologicDojoAgentTask() *schema.Resource {
 													ValidateFunc: validation.StringInSlice(dojoTriggerOperators, false),
 												},
 												"value": {
-													Type:        schema.TypeString,
-													Optional:    true,
-													Description: "JSON encoded value",
+													Type:             schema.TypeString,
+													Optional:         true,
+													Description:      "JSON encoded value",
+													DiffSuppressFunc: dojoJSONValuesEqual,
 												},
 											},
 										},
@@ -120,6 +123,25 @@ func resourceSumologicDojoAgentTask() *schema.Resource {
 			},
 		},
 	}
+}
+
+// dojoJSONValuesEqual reports whether two condition values are the same JSON value. The value is read back from the
+// API as Go re-encodes it, which drops whitespace, sorts object keys, escapes <, > and & and writes 1.0 as 1, so a
+// plain string comparison would show a permanent diff. An empty string and null both mean "no value".
+func dojoJSONValuesEqual(_, old, new string, _ *schema.ResourceData) bool {
+	parse := func(raw string) (interface{}, bool) {
+		if strings.TrimSpace(raw) == "" {
+			return nil, true
+		}
+		var v interface{}
+		if err := json.Unmarshal([]byte(raw), &v); err != nil {
+			return nil, false
+		}
+		return v, true
+	}
+	a, okA := parse(old)
+	b, okB := parse(new)
+	return okA && okB && reflect.DeepEqual(a, b)
 }
 
 // The API takes the right side of a condition as any JSON value, the schema as a JSON string, so that

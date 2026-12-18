@@ -101,7 +101,7 @@ form: it is satisfied if any `clause` is satisfied, and a clause is satisfied if
 
 - `subject` - (Required) The field of the event to test.
 - `operator` - (Required) One of `eq`, `neq`, `gt`, `gte`, `lt`, `lte`, `in`, `notIn`, `contains`, `notContains`, `containsSubstring`, `startsWith`, `endsWith`, `exists`, `notExists`.
-- `value` - (Optional) The value to compare with, as a JSON string: use `jsonencode`. Leave it out for `exists` and `notExists`. Use a list for `in` and `notIn`, and a string for `contains`, `notContains`, `containsSubstring`, `startsWith` and `endsWith`.
+- `value` - (Optional) The value to compare with, as a JSON string: use `jsonencode`. Leave it out for `exists` and `notExists`. Values are compared as JSON, so whitespace, the order of object keys and the way a number is written (`1.0` or `1`) are not changes. Use a list for `in` and `notIn`, and a string for `contains`, `notContains`, `containsSubstring`, `startsWith` and `endsWith`.
 
 ## Attributes Reference
 

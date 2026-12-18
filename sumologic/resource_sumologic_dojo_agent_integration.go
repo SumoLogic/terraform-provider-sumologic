@@ -131,6 +131,18 @@ func resourceSumologicDojoAgentIntegrationRead(d *schema.ResourceData, meta inte
 	return d.Set("tool_policy", managed)
 }
 
+// dojoToolPolicyRemoved reports whether a tool that was in tool_policy is no longer in it.
+func dojoToolPolicyRemoved(d *schema.ResourceData) bool {
+	o, n := d.GetChange("tool_policy")
+	current := n.(map[string]interface{})
+	for toolId := range o.(map[string]interface{}) {
+		if _, ok := current[toolId]; !ok {
+			return true
+		}
+	}
+	return false
+}
+
 func resourceSumologicDojoAgentIntegrationUpdate(d *schema.ResourceData, meta interface{}) error {
 	c := meta.(*Client)
 
@@ -138,9 +150,12 @@ func resourceSumologicDojoAgentIntegrationUpdate(d *schema.ResourceData, meta in
 	if err != nil {
 		return err
 	}
-	if d.HasChange("connection_id") {
-		// Setting a different connection while connected fails with 409, so disconnect first. That also drops
-		// the saved tool policies, which are applied again below.
+	// Reconnecting drops the saved tool policies, so every tool goes back to its default. It is needed in two cases:
+	// a different connection can only be set while disconnected (409 otherwise), and the API has no call that resets
+	// a tool to its default, which is what a tool removed from tool_policy has to go back to. The policies that
+	// are still configured are applied again below.
+	reconnect := d.HasChange("connection_id") || dojoToolPolicyRemoved(d)
+	if reconnect {
 		if _, err := c.DeleteDojoAgentIntegrationConnection(agentId, integrationId); err != nil {
 			return err
 		}
@@ -148,7 +163,7 @@ func resourceSumologicDojoAgentIntegrationUpdate(d *schema.ResourceData, meta in
 			return err
 		}
 	}
-	if d.HasChange("connection_id") || d.HasChange("tool_policy") {
+	if reconnect || d.HasChange("tool_policy") {
 		if err := applyDojoToolPolicies(d, c, agentId, integrationId); err != nil {
 			return fmt.Errorf("could not set the tool policies: %w", err)
 		}
