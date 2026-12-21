@@ -290,7 +290,16 @@ func ErrorHandler(resp *http.Response, err error, numTries int) (*http.Response,
 	return resp, err
 }
 
-func NewClient(accessID, accessKey, authJwt, environment, base_url string, admin bool) (*Client, error) {
+// ClientOption configures optional behavior of the Client returned by NewClient.
+type ClientOption func(*Client)
+
+// WithClientHTTPClient makes the Client send requests through c instead of the
+// default retrying client. c is used as-is and is not wrapped with retries.
+func WithClientHTTPClient(c HttpClient) ClientOption {
+	return func(client *Client) { client.httpClient = c }
+}
+
+func NewClient(accessID, accessKey, authJwt, environment, base_url string, admin bool, opts ...ClientOption) (*Client, error) {
 	retryClient := retryablehttp.NewClient()
 	retryClient.RetryMax = 10
 	// Disable DEBUG logs (https://github.com/hashicorp/go-retryablehttp/issues/31)
@@ -303,6 +312,9 @@ func NewClient(accessID, accessKey, authJwt, environment, base_url string, admin
 		httpClient:    retryClient.StandardClient(),
 		Environment:   environment,
 		IsInAdminMode: admin,
+	}
+	for _, opt := range opts {
+		opt(&client)
 	}
 
 	if base_url == "" {
