@@ -20,7 +20,10 @@ type providerOptions struct {
 
 // WithHTTPClient makes the provider send every Sumo Logic API request,
 // including the region lookup, through c. The client is used as-is: it is not
-// wrapped with retries and its redirect policy is not changed.
+// wrapped with retries and its redirect policy is not changed. The region
+// lookup works whether or not c follows redirects: a non-following client's
+// redirect is read from the location header, and a following client's from the
+// final request URL.
 func WithHTTPClient(c HttpClient) ProviderOption {
 	return func(o *providerOptions) { o.httpClient = c }
 }
@@ -195,6 +198,9 @@ func ProviderWithOptions(opts ...ProviderOption) *schema.Provider {
 
 // resolveRedirectURL finds the regional API URL for the credentials. client is
 // used when non-nil; otherwise a client that does not follow redirects is used.
+// The region comes from the response's location header when the client did not
+// follow the redirect, or from the final request URL when it did. With neither,
+// the credentials belong to us1.
 func resolveRedirectURL(client HttpClient, accessId string, accessKey string, authJwt string) (string, error) {
 	req, err := http.NewRequest(http.MethodHead, "https://api.sumologic.com/api/v1/collectors", nil)
 	if err != nil {
@@ -214,7 +220,15 @@ func resolveRedirectURL(client HttpClient, accessId string, accessKey string, au
 	if err != nil {
 		return "", err
 	}
+	if resp.Body != nil {
+		resp.Body.Close()
+	}
 	location := resp.Header.Get("location")
+	if location == "" && resp.Request != nil && resp.Request.URL != nil &&
+		resp.Request.URL.String() != req.URL.String() {
+		// the client followed the redirect; the final URL is the regional one
+		location = resp.Request.URL.String()
+	}
 	if location == "" {
 		// location header not found implies there was no redirect needed
 		// i.e, the desired environment is us1

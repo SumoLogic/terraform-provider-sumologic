@@ -1,8 +1,11 @@
 package sumologic
 
 import (
+	"context"
 	"errors"
+	"net"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/hashicorp/go-retryablehttp"
@@ -76,5 +79,53 @@ func TestProvider_InjectedHTTPClientReceivesRegionLookup(t *testing.T) {
 	}
 	if got := meta.(*Client).httpClient; got != rec {
 		t.Fatalf("configured client httpClient = %T, want injected client", got)
+	}
+}
+
+// regionLookupClient returns a redirect-following (or not) client that sends
+// every request, whatever its host, to srv.
+func regionLookupClient(srv *httptest.Server, follow bool) *http.Client {
+	tr := srv.Client().Transport.(*http.Transport).Clone()
+	tr.TLSClientConfig.InsecureSkipVerify = true // test cert is for example.com
+	tr.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, network, srv.Listener.Addr().String())
+	}
+	c := &http.Client{Transport: tr}
+	if !follow {
+		c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	}
+	return c
+}
+
+func TestResolveRedirectURL_InjectedClients(t *testing.T) {
+	const us2 = "https://api.us2.sumologic.com/api/v1/collectors"
+	for _, tc := range []struct {
+		name     string
+		redirect bool
+		follow   bool
+		want     string
+	}{
+		{"following client, redirect", true, true, "https://api.us2.sumologic.com/api/"},
+		{"non-following client, redirect", true, false, "https://api.us2.sumologic.com/api/"},
+		{"following client, no redirect", false, true, "https://api.sumologic.com/api/"},
+		{"non-following client, no redirect", false, false, "https://api.sumologic.com/api/"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if tc.redirect && r.Host == "api.sumologic.com" {
+					http.Redirect(w, r, us2, http.StatusMovedPermanently)
+					return
+				}
+				w.WriteHeader(http.StatusOK)
+			}))
+			defer srv.Close()
+			got, err := resolveRedirectURL(regionLookupClient(srv, tc.follow), "id", "key", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != tc.want {
+				t.Fatalf("resolveRedirectURL = %s, want %s", got, tc.want)
+			}
+		})
 	}
 }
