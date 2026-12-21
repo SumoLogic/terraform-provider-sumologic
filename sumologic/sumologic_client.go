@@ -286,6 +286,11 @@ func (s *Client) Delete(urlPath string) ([]byte, error) {
 }
 
 func ErrorHandler(resp *http.Response, err error, numTries int) (*http.Response, error) {
+	if resp == nil {
+		// Transport-level failure on every attempt: there is no response to report.
+		log.Printf("[ERROR] Request failed after %d attempts: %v", numTries, err)
+		return resp, err
+	}
 	log.Printf("[ERROR] Request %s failed after %d attempts with response: [%s]", resp.Request.URL, numTries, resp.Status)
 	return resp, err
 }
