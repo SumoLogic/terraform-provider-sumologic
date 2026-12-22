@@ -11,7 +11,34 @@ import (
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 )
 
+// ProviderOption configures optional behavior of the provider returned by ProviderWithOptions.
+type ProviderOption func(*providerOptions)
+
+type providerOptions struct {
+	httpClient HttpClient
+}
+
+// WithHTTPClient makes the provider send every Sumo Logic API request,
+// including the region lookup, through c. The client is used as-is: it is not
+// wrapped with retries and its redirect policy is not changed. The region
+// lookup works whether or not c follows redirects: a non-following client's
+// redirect is read from the location header, and a following client's from the
+// final request URL.
+func WithHTTPClient(c HttpClient) ProviderOption {
+	return func(o *providerOptions) { o.httpClient = c }
+}
+
 func Provider() *schema.Provider {
+	return ProviderWithOptions()
+}
+
+// ProviderWithOptions returns the provider configured with opts. With no
+// options it is identical to Provider.
+func ProviderWithOptions(opts ...ProviderOption) *schema.Provider {
+	var options providerOptions
+	for _, opt := range opts {
+		opt(&options)
+	}
 	log.Printf("Sumo Logic Terraform Provider Version=%s\n", ProviderVersion)
 	return &schema.Provider{
 		Schema: map[string]*schema.Schema{
@@ -163,11 +190,18 @@ func Provider() *schema.Provider {
 			"sumologic_data_mask_rule":                 dataSourceSumologicDataMaskRule(),
 			"sumologic_data_mask_rules":                dataSourceSumologicDataMaskRules(),
 		},
-		ConfigureFunc: providerConfigure,
+		ConfigureFunc: func(d *schema.ResourceData) (interface{}, error) {
+			return providerConfigure(d, options)
+		},
 	}
 }
 
-func resolveRedirectURL(accessId string, accessKey string, authJwt string) (string, error) {
+// resolveRedirectURL finds the regional API URL for the credentials. client is
+// used when non-nil; otherwise a client that does not follow redirects is used.
+// The region comes from the response's location header when the client did not
+// follow the redirect, or from the final request URL when it did. With neither,
+// the credentials belong to us1.
+func resolveRedirectURL(client HttpClient, accessId string, accessKey string, authJwt string) (string, error) {
 	req, err := http.NewRequest(http.MethodHead, "https://api.sumologic.com/api/v1/collectors", nil)
 	if err != nil {
 		return "", err
@@ -177,14 +211,24 @@ func resolveRedirectURL(accessId string, accessKey string, authJwt string) (stri
 	} else {
 		req.Header.Add("Authorization", "Bearer "+authJwt)
 	}
-	client := &http.Client{CheckRedirect: func(req *http.Request, via []*http.Request) error {
-		return http.ErrUseLastResponse
-	}}
+	if client == nil {
+		client = &http.Client{CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			return http.ErrUseLastResponse
+		}}
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return "", err
 	}
+	if resp.Body != nil {
+		resp.Body.Close()
+	}
 	location := resp.Header.Get("location")
+	if location == "" && resp.Request != nil && resp.Request.URL != nil &&
+		resp.Request.URL.String() != req.URL.String() {
+		// the client followed the redirect; the final URL is the regional one
+		location = resp.Request.URL.String()
+	}
 	if location == "" {
 		// location header not found implies there was no redirect needed
 		// i.e, the desired environment is us1
@@ -193,7 +237,7 @@ func resolveRedirectURL(accessId string, accessKey string, authJwt string) (stri
 	return strings.Split(location, "v1")[0], nil
 }
 
-func providerConfigure(d *schema.ResourceData) (interface{}, error) {
+func providerConfigure(d *schema.ResourceData, options providerOptions) (interface{}, error) {
 	accessId := d.Get("access_id").(string)
 	accessKey := d.Get("access_key").(string)
 	authJwt := os.Getenv("SUMOLOGIC_AUTHJWT")
@@ -216,7 +260,7 @@ func providerConfigure(d *schema.ResourceData) (interface{}, error) {
 
 	if environment == "" && baseUrl == "" {
 		log.Printf("Attempting to resolve redirection URL from access key/id")
-		url, err := resolveRedirectURL(accessId, accessKey, authJwt)
+		url, err := resolveRedirectURL(options.httpClient, accessId, accessKey, authJwt)
 		if err != nil {
 			log.Printf("[WARN] Unable to resolve redirection URL, %s", err)
 			environment = "us2"
@@ -233,6 +277,10 @@ func providerConfigure(d *schema.ResourceData) (interface{}, error) {
 		return nil, errors.New(msg)
 	}
 
+	var clientOpts []ClientOption
+	if options.httpClient != nil {
+		clientOpts = append(clientOpts, WithClientHTTPClient(options.httpClient))
+	}
 	return NewClient(
 		accessId,
 		accessKey,
@@ -240,5 +288,6 @@ func providerConfigure(d *schema.ResourceData) (interface{}, error) {
 		environment,
 		baseUrl,
 		isInAdminMode,
+		clientOpts...,
 	)
 }
