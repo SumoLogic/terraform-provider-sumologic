@@ -1,8 +1,11 @@
 package sumologic
 
 import (
+	"context"
 	"fmt"
 	"time"
+
+	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/retry"
 )
 
 // Agent knowledge: knowledge sources (synchronous), knowledge documents (asynchronous indexing via jobs),
@@ -179,29 +182,41 @@ func (s *Client) GetDojoKnowledgeDocumentJob(agentId, jobId string) (*DojoKnowle
 	return &out, nil
 }
 
-// WaitForDojoKnowledgeDocumentJob polls the job until it is final or the timeout elapses.
-// A FAILED job is returned together with an error carrying its message.
+// WaitForDojoKnowledgeDocumentJob polls the job until it succeeds, fails, or the timeout elapses.
+// A FAILED job is returned together with an error carrying its message. On a timeout the last job seen is returned.
 func (s *Client) WaitForDojoKnowledgeDocumentJob(agentId, jobId string, timeout time.Duration) (*DojoKnowledgeDocumentJob, error) {
-	deadline := time.Now().Add(timeout)
-	for {
-		job, err := s.GetDojoKnowledgeDocumentJob(agentId, jobId)
-		if err != nil {
-			return nil, err
-		}
-		if job == nil {
-			return nil, fmt.Errorf("knowledge document job %s not found", jobId)
-		}
-		if job.IsFinal() {
-			if job.Status == DojoJobStatusFailed {
-				return job, fmt.Errorf("knowledge document job %s failed (%s): %s", jobId, job.ErrorKind, job.ErrorMessage)
+	return s.waitForDojoKnowledgeDocumentJob(context.Background(), agentId, jobId, timeout)
+}
+
+func (s *Client) waitForDojoKnowledgeDocumentJob(ctx context.Context, agentId, jobId string, timeout time.Duration) (*DojoKnowledgeDocumentJob, error) {
+	// The SDK returns no result on a timeout, so the last job seen is kept here.
+	var last *DojoKnowledgeDocumentJob
+	conf := &retry.StateChangeConf{
+		Pending: []string{DojoJobStatusQueued, DojoJobStatusRunning},
+		Target:  []string{DojoJobStatusSucceeded},
+		Timeout: timeout,
+		// A fixed interval rather than the SDK's backoff: the job is short and the caller waits on it.
+		PollInterval: dojoJobPollInterval,
+		Refresh: func() (interface{}, string, error) {
+			job, err := s.GetDojoKnowledgeDocumentJob(agentId, jobId)
+			if err != nil {
+				return nil, "", err
 			}
-			return job, nil
-		}
-		if time.Now().After(deadline) {
-			return job, fmt.Errorf("timed out waiting for knowledge document job %s (status %s)", jobId, job.Status)
-		}
-		time.Sleep(dojoJobPollInterval)
+			if job == nil {
+				// Returned as an error: a nil result would be retried as "not found yet" 20 times.
+				return nil, "", fmt.Errorf("knowledge document job %s not found", jobId)
+			}
+			last = job
+			if job.Status == DojoJobStatusFailed {
+				return job, job.Status, fmt.Errorf("knowledge document job %s failed (%s): %s", jobId, job.ErrorKind, job.ErrorMessage)
+			}
+			return job, job.Status, nil
+		},
 	}
+	if _, err := conf.WaitForStateContext(ctx); err != nil {
+		return last, err
+	}
+	return last, nil
 }
 
 type DojoSummarizeKnowledgeResponse struct {

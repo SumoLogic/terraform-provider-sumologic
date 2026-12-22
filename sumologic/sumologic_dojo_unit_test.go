@@ -305,8 +305,12 @@ func TestDojoKnowledgeDocumentAndJobPolling(t *testing.T) {
 		t.Fatalf("expected a failure carrying the job message, got job=%+v err=%v", failed, err)
 	}
 
-	if _, err := c.WaitForDojoKnowledgeDocumentJob("A1", "JSLOW", 20*time.Millisecond); err == nil || !strings.Contains(err.Error(), "timed out") {
-		t.Fatalf("expected a timeout, got %v", err)
+	slow, err := c.WaitForDojoKnowledgeDocumentJob("A1", "JSLOW", 20*time.Millisecond)
+	if err == nil || !strings.Contains(err.Error(), "timeout while waiting") || !strings.Contains(err.Error(), "RUNNING") {
+		t.Fatalf("expected a timeout naming the last status, got %v", err)
+	}
+	if slow == nil || slow.Status != DojoJobStatusRunning {
+		t.Fatalf("expected the last job seen to be returned on a timeout, got %+v", slow)
 	}
 	if _, err := c.WaitForDojoKnowledgeDocumentJob("A1", "JGONE", time.Second); err == nil || !strings.Contains(err.Error(), "not found") {
 		t.Fatalf("expected not found, got %v", err)

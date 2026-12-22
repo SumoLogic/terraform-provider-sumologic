@@ -38,6 +38,8 @@ func dojoCompositeImporter(childAttr string) *schema.ResourceImporter {
 				return nil, err
 			}
 			if childAttr != "" {
+				// The key is a parameter on purpose: only sumologic_dojo_agent_integration uses it, for integration_id.
+				//lintignore:R001
 				if err := d.Set(childAttr, childId); err != nil {
 					return nil, err
 				}

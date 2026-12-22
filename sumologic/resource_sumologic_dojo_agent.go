@@ -226,10 +226,10 @@ func resourceSumologicDojoAgentRead(d *schema.ResourceData, meta interface{}) er
 	d.Set("tags", profile.Tags)
 	d.Set("base_template", profile.BaseTemplate)
 	if profile.Enabled != nil {
-		d.Set("enabled", *profile.Enabled)
+		d.Set("enabled", profile.Enabled)
 	}
 	if profile.Learnings != nil {
-		d.Set("learnings", *profile.Learnings)
+		d.Set("learnings", profile.Learnings)
 	}
 	d.Set("is_system_profile", profile.IsSystemProfile)
 	d.Set("avatar", flattenDojoAvatar(profile.Avatar, d.Get("avatar").([]interface{})))

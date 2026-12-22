@@ -9,14 +9,14 @@ import (
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/acctest"
 )
 
-// TestAccDojoAgentLifecycle exercises the Dojo API wrappers against the real API. It needs credentials
+// TestAccDojoAgent_lifecycle exercises the Dojo API wrappers against the real API. It needs credentials
 // (SUMOLOGIC_ACCESSID, SUMOLOGIC_ACCESSKEY and SUMOLOGIC_ENVIRONMENT or SUMOLOGIC_BASE_URL) and TF_ACC=1.
 //
 // Side effects are kept to one throwaway, disabled agent profile named tf-acc-test-*, which is deleted when the
 // test ends, even on failure. Everything else is created on that profile and goes away with it. Deliberately not
 // exercised, because they affect real people or quota: starting a manual run (TriggerDojoAgentTaskType),
 // changing grants and changing the Owner. Those are only read.
-func TestAccDojoAgentLifecycle(t *testing.T) {
+func TestAccDojoAgent_lifecycle(t *testing.T) {
 	if os.Getenv("TF_ACC") == "" {
 		t.Skip("Acceptance tests skipped unless TF_ACC is set")
 	}
