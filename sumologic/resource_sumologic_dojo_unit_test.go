@@ -415,6 +415,45 @@ func noErrJSON(t *testing.T, raw string, out interface{}) {
 	}
 }
 
+func dojoIntegrationState(priorConnection string, policies map[string]string) *terraform.InstanceState {
+	// Like a state written by Read: the computed attributes are there, with every tool listed.
+	attrs := map[string]string{
+		"agent_id": "A1", "integration_id": "i1", "connection_id": priorConnection, "name": "n", "type": "mcp",
+		"tool_policy.%": fmt.Sprint(len(policies)),
+		"tools.%":       "2", "tools.t1": "allow", "tools.t2": "ask",
+	}
+	for k, v := range policies {
+		attrs["tool_policy."+k] = v
+	}
+	return &terraform.InstanceState{ID: "A1/i1", Attributes: attrs}
+}
+
+func dojoIntegrationConfig(connection string, policies map[string]interface{}) *terraform.ResourceConfig {
+	cfg := map[string]interface{}{"agent_id": "A1", "integration_id": "i1", "connection_id": connection}
+	if policies != nil {
+		cfg["tool_policy"] = policies
+	}
+	return terraform.NewResourceConfigRaw(cfg)
+}
+
+// dojoIntegrationPlan runs the resource's own diff, including its CustomizeDiff, the way Terraform plans.
+func dojoIntegrationPlan(prior *terraform.InstanceState, config *terraform.ResourceConfig) (*terraform.InstanceDiff, error) {
+	return resourceSumologicDojoAgentIntegration().Diff(context.Background(), prior, config, nil)
+}
+
+// dojoIntegrationUpdate plans and then runs Update, so the failure paths run with a real diff.
+func dojoIntegrationUpdate(t *testing.T, c *Client, prior *terraform.InstanceState, config *terraform.ResourceConfig) error {
+	t.Helper()
+	diff, err := dojoIntegrationPlan(prior, config)
+	noErr(t, err)
+	if diff == nil {
+		return nil
+	}
+	d, err := schema.InternalMap(resourceSumologicDojoAgentIntegration().Schema).Data(prior, diff)
+	noErr(t, err)
+	return resourceSumologicDojoAgentIntegrationUpdate(d, c)
+}
+
 func TestDojoIntegrationRemovedToolPolicyReconnects(t *testing.T) {
 	connected := func(policy string) string {
 		return `{"id":"i1","name":"n","type":"mcp","status":"connected","connection":{"id":"c1","name":"c"},
@@ -428,27 +467,9 @@ func TestDojoIntegrationRemovedToolPolicyReconnects(t *testing.T) {
 		f.on("GET", "/v1/dojo/agents/A1/integrations", ok(`{"canEdit":true,"canChangeOwnership":false,"integrations":[`+connected("allow")+`]}`))
 		return f, f.client(t)
 	}
-	resource := resourceSumologicDojoAgentIntegration()
-	state := func(policies map[string]string) *terraform.InstanceState {
-		attrs := map[string]string{"agent_id": "A1", "integration_id": "i1", "connection_id": "c1", "tool_policy.%": fmt.Sprint(len(policies))}
-		for k, v := range policies {
-			attrs["tool_policy."+k] = v
-		}
-		return &terraform.InstanceState{ID: "A1/i1", Attributes: attrs}
-	}
 	update := func(c *Client, prior map[string]string, config map[string]interface{}) error {
-		cfg := map[string]interface{}{"agent_id": "A1", "integration_id": "i1", "connection_id": "c1"}
-		for k, v := range config {
-			cfg[k] = v
-		}
-		diff, err := resource.Diff(context.Background(), state(prior), terraform.NewResourceConfigRaw(cfg), c)
-		noErr(t, err)
-		if diff == nil {
-			return nil
-		}
-		d, err := schema.InternalMap(resource.Schema).Data(state(prior), diff)
-		noErr(t, err)
-		return resourceSumologicDojoAgentIntegrationUpdate(d, c)
+		policies, _ := config["tool_policy"].(map[string]interface{})
+		return dojoIntegrationUpdate(t, c, dojoIntegrationState("c1", prior), dojoIntegrationConfig("c1", policies))
 	}
 
 	// A tool removed from tool_policy: reconnect, then apply the policies that are left.
@@ -542,5 +563,116 @@ func TestDojoAgentAvatarFieldsMustMatchType(t *testing.T) {
 		case tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)):
 			t.Errorf("%s: expected an error containing %q, got %v", tc.name, tc.wantErr, err)
 		}
+	}
+}
+
+func TestDojoIntegrationToolPolicyValuesAreValidatedAtPlanTime(t *testing.T) {
+	prior := dojoIntegrationState("c1", map[string]string{"t1": "allow"})
+	for _, bad := range []string{"permit", "Allow", ""} {
+		_, err := dojoIntegrationPlan(prior, dojoIntegrationConfig("c1", map[string]interface{}{"t1": bad}))
+		if err == nil || !strings.Contains(err.Error(), `tool_policy["t1"]`) || !strings.Contains(err.Error(), "allow, ask, deny") {
+			t.Errorf("%q must be rejected naming the tool and the allowed values, got %v", bad, err)
+		}
+	}
+	for _, good := range []string{"allow", "ask", "deny"} {
+		if _, err := dojoIntegrationPlan(prior, dojoIntegrationConfig("c1", map[string]interface{}{"t1": good})); err != nil {
+			t.Errorf("%q must be accepted, got %v", good, err)
+		}
+	}
+	// A value that is only known at apply time must not fail the plan.
+	if _, err := dojoIntegrationPlan(prior, dojoIntegrationConfig("c1", map[string]interface{}{"t1": dojoUnknownValue})); err != nil {
+		t.Errorf("an unknown value must not fail the plan, got %v", err)
+	}
+	// Validation also applies to a resource that does not exist yet.
+	if _, err := dojoIntegrationPlan(nil, dojoIntegrationConfig("c1", map[string]interface{}{"t1": "permit"})); err == nil {
+		t.Errorf("an invalid value must be rejected on create too")
+	}
+}
+
+// The plan has to tell the reader that tool policies will be recomputed whenever the apply reconnects.
+func TestDojoIntegrationPlanShowsWhenToolsAreRecomputed(t *testing.T) {
+	toolsRecomputed := func(prior *terraform.InstanceState, config *terraform.ResourceConfig) bool {
+		diff, err := dojoIntegrationPlan(prior, config)
+		noErr(t, err)
+		if diff == nil {
+			return false
+		}
+		for key, attr := range diff.Attributes {
+			if (key == "tools" || strings.HasPrefix(key, "tools.")) && attr.NewComputed {
+				return true
+			}
+		}
+		return false
+	}
+	prior := dojoIntegrationState("c1", map[string]string{"t1": "deny", "t2": "ask"})
+
+	if !toolsRecomputed(prior, dojoIntegrationConfig("c1", map[string]interface{}{"t2": "ask"})) {
+		t.Errorf("removing a tool from tool_policy reconnects, so tools must be shown as recomputed")
+	}
+	if !toolsRecomputed(prior, dojoIntegrationConfig("c2", map[string]interface{}{"t1": "deny", "t2": "ask"})) {
+		t.Errorf("a different connection_id reconnects, so tools must be shown as recomputed")
+	}
+	if toolsRecomputed(prior, dojoIntegrationConfig("c1", map[string]interface{}{"t1": "allow", "t2": "ask"})) {
+		t.Errorf("changing a policy does not reconnect, so tools must not be shown as recomputed")
+	}
+}
+
+func TestDojoIntegrationUpdateFailureMessagesSayWhatStateItWasLeftIn(t *testing.T) {
+	const base = "/v1/dojo/agents/A1/integrations/i1"
+	connected := `{"id":"i1","name":"n","type":"mcp","status":"connected","connection":{"id":"c1","name":"c"},"toolGroups":[]}`
+	refused := dojoFakeRoute{409, `{"errors":[{"code":"dojo:conflict","message":"nope"}]}`}
+	prior := dojoIntegrationState("c1", map[string]string{"t1": "deny"})
+	changeConnection := dojoIntegrationConfig("c2", map[string]interface{}{"t1": "deny"})
+
+	// The new connection is refused: the integration is connected through the previous one again.
+	f := newDojoFakeApi()
+	f.on("DELETE", base+"/connection", ok(connected))
+	f.on("PUT", base+"/connection", refused, ok(connected))
+	err := dojoIntegrationUpdate(t, f.client(t), prior, changeConnection)
+	if err == nil || !strings.Contains(err.Error(), `connected through the previous connection "c1" again`) {
+		t.Fatalf("expected the error to say the previous connection was restored, got %v", err)
+	}
+	if f.count("PUT", base+"/connection") != 2 {
+		t.Fatalf("expected a second PUT with the previous connection, requests: %v", f.requests)
+	}
+	assertRequest(t, f.lastWrite(t), "PUT", base+"/connection", map[string]string{"id": "c1"})
+
+	// Neither connection can be set: the integration is left disconnected, and the error says how to fix it.
+	f = newDojoFakeApi()
+	f.on("DELETE", base+"/connection", ok(connected))
+	f.on("PUT", base+"/connection", refused)
+	err = dojoIntegrationUpdate(t, f.client(t), prior, changeConnection)
+	if err == nil || !strings.Contains(err.Error(), "It is now disconnected") || !strings.Contains(err.Error(), "terraform apply again") {
+		t.Fatalf("expected the error to say the integration is disconnected, got %v", err)
+	}
+
+	// The same connection is refused (a removed tool): there is no previous connection to go back to.
+	f = newDojoFakeApi()
+	f.on("DELETE", base+"/connection", ok(connected))
+	f.on("PUT", base+"/connection", refused)
+	err = dojoIntegrationUpdate(t, f.client(t), prior, dojoIntegrationConfig("c1", nil))
+	if err == nil || !strings.Contains(err.Error(), "It is now disconnected") {
+		t.Fatalf("expected the error to say the integration is disconnected, got %v", err)
+	}
+	if f.count("PUT", base+"/connection") != 1 {
+		t.Fatalf("there is no different connection to restore, requests: %v", f.requests)
+	}
+
+	// Reconnected, but the policies could not be applied.
+	f = newDojoFakeApi()
+	f.on("DELETE", base+"/connection", ok(connected))
+	f.on("PUT", base+"/connection", ok(connected))
+	f.on("PATCH", base+"/tools", dojoFakeRoute{400, `{"errors":[{"code":"dojo:bad_policy"}]}`})
+	err = dojoIntegrationUpdate(t, f.client(t), prior, changeConnection)
+	if err == nil || !strings.Contains(err.Error(), "was reconnected") || !strings.Contains(err.Error(), "default policy") {
+		t.Fatalf("expected the error to say the integration was reconnected with default policies, got %v", err)
+	}
+
+	// The disconnect itself fails: nothing changed, so the plain error is returned.
+	f = newDojoFakeApi()
+	f.on("DELETE", base+"/connection", dojoFakeRoute{403, `{"errors":[{"code":"forbidden"}]}`})
+	err = dojoIntegrationUpdate(t, f.client(t), prior, changeConnection)
+	if err == nil || strings.Contains(err.Error(), "disconnected") {
+		t.Fatalf("expected the plain API error, got %v", err)
 	}
 }

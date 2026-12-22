@@ -66,8 +66,34 @@ The following arguments are supported:
 
 - `agent_id` - (Required, ForceNew) The ID of the agent.
 - `integration_id` - (Required, ForceNew) The ID of the integration, from the Integrations Platform.
-- `connection_id` - (Required) The ID of one of the connections of the integration. Changing it disconnects the integration and connects it again, which resets the policy of every tool; the policies in `tool_policy` are applied again afterwards.
-- `tool_policy` - (Optional) Map of tool ID to policy: `allow`, `ask` or `deny`. Terraform does not check the values when planning, so a value that is not one of these fails during apply. Only the tools listed here are managed; other tools keep their policy. A tool starts as `allow` if it is read-only and `ask` otherwise. Removing a tool from the map (or the whole argument) puts it back to its default policy. The API cannot reset a single tool, so Terraform disconnects the integration and connects it again, which resets the policy of every tool of the integration, including tools you did not list here and any you changed outside Terraform. The agent is briefly disconnected while this happens. The policies still in the map are applied again afterwards.
+- `connection_id` - (Required) The ID of one of the connections of the integration. Changing it reconnects the integration, see [Reconnecting resets tool policies](#reconnecting-resets-tool-policies).
+- `tool_policy` - (Optional) Map of tool ID to policy: `allow`, `ask` or `deny`. Any other value is rejected when planning. Only the tools listed here are managed; other tools keep their policy. A tool starts as `allow` if it is read-only and `ask` otherwise. Removing a tool from the map (or the whole argument) puts it back to its default policy by reconnecting the integration, see [Reconnecting resets tool policies](#reconnecting-resets-tool-policies). To keep a tool at a policy, leave it in the map.
+
+## Reconnecting resets tool policies
+
+The API cannot reset the policy of a single tool, and it cannot switch a connected integration to another connection.
+So Terraform disconnects the integration and connects it again in two cases:
+
+- you change `connection_id`;
+- you remove a tool from `tool_policy`, or remove the whole argument.
+
+Reconnecting deletes the saved policies of **every tool of the integration**, including tools that are not in
+`tool_policy` and any policy someone changed outside Terraform. Each tool goes back to its default, and then the
+policies still in `tool_policy` are applied again. The agent is without the integration for a moment while this
+happens. Changing the policy of a tool that stays in the map, or adding a tool, does not reconnect.
+
+When planning, a change that reconnects shows `tools` as `(known after apply)`, because the policies of all the tools
+are recomputed. A change that only edits `tool_policy` leaves `tools` as it is.
+
+If an apply fails while it is reconnecting, the error says what state the integration is left in:
+
+- the new connection was refused: Terraform connects the previous connection again, with every tool at its default
+  policy, and the error says so;
+- the integration could not be connected at all: it stays **disconnected** until you fix the cause and run
+  `terraform apply` again. Until then a refresh finds it disconnected and Terraform plans to create it again, which
+  connects it and applies `tool_policy`;
+- it was reconnected but `tool_policy` could not be applied: every tool is at its default policy, and running
+  `terraform apply` again applies the policies.
 
 ## Attributes Reference
 
