@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"sort"
 	"strings"
 
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
@@ -71,14 +72,21 @@ func dojoToolPolicies(integration *DojoAgentIntegration) map[string]interface{} 
 	return tools
 }
 
-func applyDojoToolPolicies(d *schema.ResourceData, c *Client, agentId, integrationId string) error {
+// dojoDefaultToolPolicy asks the API to remove the saved policy of a tool, so the tool is back to its default.
+const dojoDefaultToolPolicy = "default"
+
+// applyDojoToolPolicies sets every policy in tool_policy, and puts the tools in reset back to their default.
+func applyDojoToolPolicies(d *schema.ResourceData, c *Client, agentId, integrationId string, reset []string) error {
 	policies := d.Get("tool_policy").(map[string]interface{})
-	if len(policies) == 0 {
+	if len(policies) == 0 && len(reset) == 0 {
 		return nil
 	}
-	updates := make([]DojoToolPolicyUpdate, 0, len(policies))
+	updates := make([]DojoToolPolicyUpdate, 0, len(policies)+len(reset))
 	for toolId, policy := range policies {
 		updates = append(updates, DojoToolPolicyUpdate{Id: toolId, Policy: policy.(string)})
+	}
+	for _, toolId := range reset {
+		updates = append(updates, DojoToolPolicyUpdate{Id: toolId, Policy: dojoDefaultToolPolicy})
 	}
 	_, err := c.UpdateDojoAgentIntegrationTools(agentId, integrationId, updates)
 	return err
@@ -93,7 +101,7 @@ func resourceSumologicDojoAgentIntegrationCreate(d *schema.ResourceData, meta in
 		return err
 	}
 	d.SetId(dojoCompositeId(agentId, integrationId))
-	if err := applyDojoToolPolicies(d, c, agentId, integrationId); err != nil {
+	if err := applyDojoToolPolicies(d, c, agentId, integrationId, nil); err != nil {
 		return err
 	}
 	return resourceSumologicDojoAgentIntegrationRead(d, meta)
@@ -137,9 +145,9 @@ var dojoAllowedToolPolicies = []string{"allow", "ask", "deny"}
 
 // dojoIntegrationCustomizeDiff does two things at plan time:
 //   - it rejects a tool_policy value other than allow, ask or deny;
-//   - when the apply will disconnect and reconnect the integration (a different connection_id, or a tool removed from
-//     tool_policy), it marks tools as unknown. A CustomizeDiff cannot print a warning, but Terraform shows
-//     "tools = ... -> (known after apply)", which tells the reader that the policies of the tools will be recomputed.
+//   - when the apply will disconnect and reconnect the integration (a different connection_id), it marks tools as
+//     unknown. A CustomizeDiff cannot print a warning, but Terraform shows "tools = ... -> (known after apply)",
+//     which tells the reader that the policies of the tools will be recomputed.
 func dojoIntegrationCustomizeDiff(_ context.Context, d *schema.ResourceDiff, _ interface{}) error {
 	if d.NewValueKnown("tool_policy") {
 		policies, _ := d.Get("tool_policy").(map[string]interface{})
@@ -158,7 +166,7 @@ func dojoIntegrationCustomizeDiff(_ context.Context, d *schema.ResourceDiff, _ i
 		}
 	}
 	// Nothing to recompute on create: tools is unknown already.
-	if d.Id() != "" && (d.HasChange("connection_id") || dojoToolPolicyRemoved(d)) {
+	if d.Id() != "" && d.HasChange("connection_id") {
 		return d.SetNewComputed("tools")
 	}
 	return nil
@@ -167,20 +175,19 @@ func dojoIntegrationCustomizeDiff(_ context.Context, d *schema.ResourceDiff, _ i
 // dojoUnknownValue is what the SDK puts in a map element whose value is not known until apply.
 const dojoUnknownValue = "74D93920-ED26-11E3-AC10-0800200C9A66"
 
-type dojoChangeGetter interface {
-	GetChange(key string) (interface{}, interface{})
-}
-
-// dojoToolPolicyRemoved reports whether a tool that was in tool_policy is no longer in it.
-func dojoToolPolicyRemoved(d dojoChangeGetter) bool {
+// dojoRemovedToolPolicies returns the tools that were in tool_policy and no longer are. They go back to their
+// default policy.
+func dojoRemovedToolPolicies(d *schema.ResourceData) []string {
 	o, n := d.GetChange("tool_policy")
 	current := n.(map[string]interface{})
+	removed := []string{}
 	for toolId := range o.(map[string]interface{}) {
 		if _, ok := current[toolId]; !ok {
-			return true
+			removed = append(removed, toolId)
 		}
 	}
-	return false
+	sort.Strings(removed)
+	return removed
 }
 
 func resourceSumologicDojoAgentIntegrationUpdate(d *schema.ResourceData, meta interface{}) error {
@@ -190,14 +197,13 @@ func resourceSumologicDojoAgentIntegrationUpdate(d *schema.ResourceData, meta in
 	if err != nil {
 		return err
 	}
-	// Reconnecting drops the saved tool policies, so every tool goes back to its default. It is needed in two cases:
-	// a different connection can only be set while disconnected (409 otherwise), and the API has no call that resets
-	// a tool to its default, which is what a tool removed from tool_policy has to go back to. The policies that
-	// are still configured are applied again below.
+	// A different connection can only be set while disconnected (409 otherwise), and disconnecting deletes the saved
+	// tool policies of every tool. So the integration is disconnected and connected again, and the policies that are
+	// still configured are applied again below.
 	//
 	// Between the disconnect and the end of this function the integration is not in its final state, so every
 	// failure in that window says what state it was left in.
-	reconnect := d.HasChange("connection_id") || dojoToolPolicyRemoved(d)
+	reconnect := d.HasChange("connection_id")
 	if reconnect {
 		oldConnection, newConnection := d.GetChange("connection_id")
 		if _, err := c.DeleteDojoAgentIntegrationConnection(agentId, integrationId); err != nil {
@@ -208,7 +214,12 @@ func resourceSumologicDojoAgentIntegrationUpdate(d *schema.ResourceData, meta in
 		}
 	}
 	if reconnect || d.HasChange("tool_policy") {
-		if err := applyDojoToolPolicies(d, c, agentId, integrationId); err != nil {
+		// After a reconnect every tool is at its default already, so there is nothing to reset.
+		var reset []string
+		if !reconnect {
+			reset = dojoRemovedToolPolicies(d)
+		}
+		if err := applyDojoToolPolicies(d, c, agentId, integrationId, reset); err != nil {
 			if reconnect {
 				return fmt.Errorf("the integration was reconnected and every tool is at its default policy, but the policies in tool_policy could not be applied, run terraform apply again: %w", err)
 			}
@@ -227,7 +238,7 @@ func dojoReconnectFailed(c *Client, agentId, integrationId, oldConnection, newCo
 			return fmt.Errorf("could not connect the integration through connection %q: %w. It is connected through the previous connection %q again, with every tool at its default policy", newConnection, cause, oldConnection)
 		}
 	}
-	return fmt.Errorf("the integration was disconnected to reset its tool policies and could not be connected again through connection %q: %w. It is now disconnected: fix the cause and run terraform apply again, which connects it", newConnection, cause)
+	return fmt.Errorf("the integration was disconnected to change its connection and could not be connected again through connection %q: %w. It is now disconnected: fix the cause and run terraform apply again, which connects it", newConnection, cause)
 }
 
 func resourceSumologicDojoAgentIntegrationDelete(d *schema.ResourceData, meta interface{}) error {

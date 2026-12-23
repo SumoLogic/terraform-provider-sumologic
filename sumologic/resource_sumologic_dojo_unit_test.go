@@ -454,7 +454,7 @@ func dojoIntegrationUpdate(t *testing.T, c *Client, prior *terraform.InstanceSta
 	return resourceSumologicDojoAgentIntegrationUpdate(d, c)
 }
 
-func TestDojoIntegrationRemovedToolPolicyReconnects(t *testing.T) {
+func TestDojoIntegrationRemovedToolPolicyResetsToDefault(t *testing.T) {
 	connected := func(policy string) string {
 		return `{"id":"i1","name":"n","type":"mcp","status":"connected","connection":{"id":"c1","name":"c"},
 			"toolGroups":[{"name":"Read","toolCount":2,"enabledToolCount":2,"tools":[{"id":"t1","name":"A","policy":"` + policy + `"},{"id":"t2","name":"B","policy":"ask"}]}]}`
@@ -472,33 +472,37 @@ func TestDojoIntegrationRemovedToolPolicyReconnects(t *testing.T) {
 		return dojoIntegrationUpdate(t, c, dojoIntegrationState("c1", prior), dojoIntegrationConfig("c1", policies))
 	}
 
-	// A tool removed from tool_policy: reconnect, then apply the policies that are left.
-	f, c := setup()
-	noErr(t, update(c, map[string]string{"t1": "deny", "t2": "ask"}, map[string]interface{}{"tool_policy": map[string]interface{}{"t2": "ask"}}))
-	if f.count("DELETE", "/v1/dojo/agents/A1/integrations/i1/connection") != 1 || f.count("PUT", "/v1/dojo/agents/A1/integrations/i1/connection") != 1 {
-		t.Fatalf("removing a tool must disconnect and connect again, requests: %v", f.requests)
+	const tools = "/v1/dojo/agents/A1/integrations/i1/tools"
+	noReconnect := func(f *dojoFakeApi) {
+		t.Helper()
+		if f.count("DELETE", "/v1/dojo/agents/A1/integrations/i1/connection") != 0 || f.count("PUT", "/v1/dojo/agents/A1/integrations/i1/connection") != 0 {
+			t.Fatalf("a tool policy change must not disconnect, requests: %v", f.requests)
+		}
 	}
-	assertRequest(t, f.lastWrite(t), "PATCH", "/v1/dojo/agents/A1/integrations/i1/tools",
-		map[string]interface{}{"tools": []map[string]string{{"id": "t2", "policy": "ask"}}})
 
-	// The whole argument removed: reconnect, and nothing left to apply.
+	// A tool removed from tool_policy is reset to its default in the same call that sets the others.
+	f, c := setup()
+	noErr(t, update(c, map[string]string{"t1": "deny", "t2": "ask"}, map[string]interface{}{"tool_policy": map[string]interface{}{"t2": "allow"}}))
+	noReconnect(f)
+	assertRequest(t, f.lastWrite(t), "PATCH", tools,
+		map[string]interface{}{"tools": []map[string]string{{"id": "t2", "policy": "allow"}, {"id": "t1", "policy": "default"}}})
+
+	// The whole argument removed: every tool that was in it is reset.
 	f, c = setup()
 	noErr(t, update(c, map[string]string{"t1": "deny"}, nil))
-	if f.count("DELETE", "/v1/dojo/agents/A1/integrations/i1/connection") != 1 {
-		t.Fatalf("removing tool_policy must disconnect, requests: %v", f.requests)
-	}
-	if f.count("PATCH", "/v1/dojo/agents/A1/integrations/i1/tools") != 0 {
-		t.Fatalf("there is no policy left to apply")
-	}
+	noReconnect(f)
+	assertRequest(t, f.lastWrite(t), "PATCH", tools,
+		map[string]interface{}{"tools": []map[string]string{{"id": "t1", "policy": "default"}}})
 
-	// Changing or adding a policy must not disconnect.
+	// Changing or adding a policy resets nothing.
 	f, c = setup()
 	noErr(t, update(c, map[string]string{"t1": "allow"}, map[string]interface{}{"tool_policy": map[string]interface{}{"t1": "deny", "t2": "ask"}}))
-	if f.count("DELETE", "/v1/dojo/agents/A1/integrations/i1/connection") != 0 {
-		t.Fatalf("changing a policy must not disconnect, requests: %v", f.requests)
-	}
-	if f.count("PATCH", "/v1/dojo/agents/A1/integrations/i1/tools") != 1 {
+	noReconnect(f)
+	if f.count("PATCH", tools) != 1 {
 		t.Fatalf("expected the policies to be patched")
+	}
+	if strings.Contains(f.lastWrite(t).Body, "default") {
+		t.Fatalf("nothing was removed, so nothing may be reset, requests: %v", f.requests)
 	}
 }
 
@@ -589,7 +593,8 @@ func TestDojoIntegrationToolPolicyValuesAreValidatedAtPlanTime(t *testing.T) {
 	}
 }
 
-// The plan has to tell the reader that tool policies will be recomputed whenever the apply reconnects.
+// The plan has to tell the reader that tool policies will be recomputed whenever the apply reconnects, which only a
+// different connection_id does.
 func TestDojoIntegrationPlanShowsWhenToolsAreRecomputed(t *testing.T) {
 	toolsRecomputed := func(prior *terraform.InstanceState, config *terraform.ResourceConfig) bool {
 		diff, err := dojoIntegrationPlan(prior, config)
@@ -606,8 +611,8 @@ func TestDojoIntegrationPlanShowsWhenToolsAreRecomputed(t *testing.T) {
 	}
 	prior := dojoIntegrationState("c1", map[string]string{"t1": "deny", "t2": "ask"})
 
-	if !toolsRecomputed(prior, dojoIntegrationConfig("c1", map[string]interface{}{"t2": "ask"})) {
-		t.Errorf("removing a tool from tool_policy reconnects, so tools must be shown as recomputed")
+	if toolsRecomputed(prior, dojoIntegrationConfig("c1", map[string]interface{}{"t2": "ask"})) {
+		t.Errorf("removing a tool from tool_policy resets that tool only, so tools must not be shown as recomputed")
 	}
 	if !toolsRecomputed(prior, dojoIntegrationConfig("c2", map[string]interface{}{"t1": "deny", "t2": "ask"})) {
 		t.Errorf("a different connection_id reconnects, so tools must be shown as recomputed")
@@ -644,18 +649,6 @@ func TestDojoIntegrationUpdateFailureMessagesSayWhatStateItWasLeftIn(t *testing.
 	err = dojoIntegrationUpdate(t, f.client(t), prior, changeConnection)
 	if err == nil || !strings.Contains(err.Error(), "It is now disconnected") || !strings.Contains(err.Error(), "terraform apply again") {
 		t.Fatalf("expected the error to say the integration is disconnected, got %v", err)
-	}
-
-	// The same connection is refused (a removed tool): there is no previous connection to go back to.
-	f = newDojoFakeApi()
-	f.on("DELETE", base+"/connection", ok(connected))
-	f.on("PUT", base+"/connection", refused)
-	err = dojoIntegrationUpdate(t, f.client(t), prior, dojoIntegrationConfig("c1", nil))
-	if err == nil || !strings.Contains(err.Error(), "It is now disconnected") {
-		t.Fatalf("expected the error to say the integration is disconnected, got %v", err)
-	}
-	if f.count("PUT", base+"/connection") != 1 {
-		t.Fatalf("there is no different connection to restore, requests: %v", f.requests)
 	}
 
 	// Reconnected, but the policies could not be applied.
