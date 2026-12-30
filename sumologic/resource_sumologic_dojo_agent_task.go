@@ -19,7 +19,7 @@ var dojoTriggerOperators = []string{
 }
 
 // NOTE: custom tasks are not generally available yet. Until Sumo Logic enables them for an organization, creating
-// a task fails with dojo:feature_not_enabled, so this resource has no acceptance test.
+// a task fails with dojo:feature_not_enabled, and its acceptance test is skipped.
 func resourceSumologicDojoAgentTask() *schema.Resource {
 	return &schema.Resource{
 		Create:   resourceSumologicDojoAgentTaskCreate,

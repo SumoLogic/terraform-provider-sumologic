@@ -12,8 +12,8 @@ import (
 
 // Side effects: every test creates its own agent named tf-acc-test-*, disabled so it can never run, and
 // everything else lives on that agent and is removed with it. Nothing starts a run and nothing changes grants or
-// the Owner. There is no acceptance test for sumologic_dojo_agent_task: custom tasks are switched off for every
-// organization for now, so creating one fails with dojo:feature_not_enabled.
+// the Owner. The sumologic_dojo_agent_task test is skipped when custom tasks are not enabled for the organization
+// (dojo:feature_not_enabled).
 
 func testAccDojoAgentConfig(name, description string, enabled bool) string {
 	return fmt.Sprintf(`
