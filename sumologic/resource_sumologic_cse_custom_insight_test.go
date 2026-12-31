@@ -189,6 +189,7 @@ resource "sumologic_cse_custom_insight" "custom_insight2" {
     ordered = true
     name = "Dynamic severity insight"
     severity = "LOW"
+    signal_names = ["Some Signal Name *"]
     dynamic_severity {
         minimum_signal_severity = %d
         insight_severity = "%s"
@@ -261,6 +262,7 @@ resource "sumologic_cse_custom_insight" "custom_insight_signal_match_strategy" {
     ordered = true
     name = "Signal match strategy insight"
     severity = "LOW"
+    signal_names = ["Some Signal Name *"]
 	signal_match_strategy = "%s"
 	tags = ["test tag"]
 }
